@@ -1,5 +1,7 @@
 import os, sys
-os.chdir('/Users/fred_shi/Desktop/EQ')
+from pathlib import Path
+
+os.chdir(Path(__file__).resolve().parent)
 import http.server, socketserver
 PORT = int(os.environ.get('PORT', 8741))
 handler = http.server.SimpleHTTPRequestHandler
