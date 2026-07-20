@@ -37,3 +37,7 @@ http://127.0.0.1:8741/earthquake-monitor.html
 - Web Audio API 提示音
 
 本项目仅供学习和信息展示，不作为应急或灾害判断依据。
+
+## License
+
+本项目采用 [MIT License](LICENSE) 开源。
