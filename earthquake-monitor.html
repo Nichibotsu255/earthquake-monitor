@@ -1,0 +1,875 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>地震速報</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#0c0f1a; --bg2:#10141f; --bg3:#161c2e; --bg4:#1c2438;
+  --line:#1e2d4a; --line2:#263550;
+  --text:#ccd8f0; --muted:#4e6488; --dim:#2a3a56;
+  --cyan:#22d3ee; --green:#10b981; --jp:#f43f5e; --cn:#fbbf24;
+  --c0:#3d5066; --c1:#10b981; --c2:#fbbf24;
+  --c3:#f97316; --c4:#ef4444; --c5:#f43f5e;
+}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);
+  font-family:'Courier New',Consolas,monospace;font-size:13px}
+body::after{content:'';position:fixed;inset:0;pointer-events:none;z-index:9999;
+  background:repeating-linear-gradient(0deg,transparent,transparent 2px,
+  rgba(0,0,0,.06) 2px,rgba(0,0,0,.06) 4px)}
+
+/* progress */
+#prog{position:fixed;top:0;left:0;height:2px;z-index:10000;
+  background:var(--cyan);box-shadow:0 0 6px var(--cyan);
+  transition:width .4s linear;width:0%}
+
+/* alert banner */
+#ab{position:fixed;top:0;left:0;right:0;z-index:9998;
+  display:none;align-items:center;justify-content:center;gap:14px;
+  padding:9px 20px;border-bottom:2px solid #ff5555;
+  background:linear-gradient(90deg,#600 0,#a00 30%,#a00 70%,#600 100%);
+  font-size:14px;font-weight:bold;letter-spacing:2px;color:#fff}
+#ab.on{display:flex;animation:ablink .5s infinite alternate}
+@keyframes ablink{from{opacity:1}to{opacity:.72}}
+.ab-mag{font-size:22px;border:2px solid #ff8888;padding:2px 10px;
+  border-radius:2px;background:rgba(255,0,0,.25);
+  animation:magtxt .4s infinite alternate}
+@keyframes magtxt{from{color:#fff}to{color:#ffaaaa}}
+.ab-int{font-size:14px;padding:2px 8px;border-radius:2px;font-weight:bold}
+
+/* header */
+#hdr{height:44px;display:flex;align-items:center;justify-content:space-between;
+  padding:0 14px;background:var(--bg2);border-bottom:1px solid var(--line);flex-shrink:0}
+.sys-title{font-size:13px;letter-spacing:3px;color:var(--cyan);text-transform:uppercase}
+.sys-title em{color:var(--jp);animation:blink 1.5s infinite;font-style:normal}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
+.hbar{display:flex;align-items:center;gap:14px;font-size:10px;color:var(--muted)}
+.dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;animation:dp 1.5s infinite}
+@keyframes dp{0%,100%{opacity:1}50%{opacity:.28}}
+.dot.live{background:var(--green)}
+.dot.ws{background:var(--cyan)}
+.dot.warn{background:#fbbf24}
+.dot.err{background:#ef4444;animation:none}
+.hv{color:var(--cyan);font-weight:bold}
+.ws-tag{font-size:9px;padding:1px 5px;border-radius:2px;border:1px solid var(--line2)}
+.ws-tag.on{color:var(--cyan);border-color:var(--cyan)}
+.ws-tag.off{color:var(--muted);border-color:var(--line)}
+#sbtn{background:var(--bg3);border:1px solid var(--line2);color:var(--cyan);
+  padding:2px 10px;border-radius:2px;cursor:pointer;font:10px/1.8 inherit;
+  transition:background .15s}
+#sbtn:hover{background:var(--bg4)}
+#sbtn.off{color:var(--dim);border-color:var(--line)}
+
+/* layout */
+#main{display:flex;height:calc(100vh - 44px - 26px);overflow:hidden}
+#left{width:300px;flex-shrink:0;display:flex;flex-direction:column;
+  border-right:1px solid var(--line)}
+.panel{flex:1;display:flex;flex-direction:column;background:var(--bg2);
+  overflow:hidden;min-height:0}
+#jp-p{border-bottom:1px solid var(--line)}
+.phead{height:34px;padding:0 11px;flex-shrink:0;
+  display:flex;align-items:center;justify-content:space-between;
+  background:var(--bg3);border-bottom:1px solid var(--line)}
+.ptitle{font-size:10px;letter-spacing:2.5px;text-transform:uppercase;font-weight:bold}
+#jp-p .ptitle{color:var(--jp)}
+#cn-p .ptitle{color:var(--cn)}
+.pbadge{background:var(--bg);border:1px solid var(--line2);padding:1px 7px;
+  border-radius:10px;font-size:10px;color:var(--cyan)}
+.seis-w{height:32px;flex-shrink:0;background:var(--bg);
+  border-bottom:1px solid var(--line);position:relative;overflow:hidden}
+.seis-lbl{position:absolute;top:3px;left:6px;font-size:8px;color:var(--dim);letter-spacing:1px}
+canvas.seis{display:block;width:100%;height:100%}
+.eq-list{flex:1;overflow-y:auto;padding:4px;min-height:0}
+.eq-list::-webkit-scrollbar{width:3px}
+.eq-list::-webkit-scrollbar-track{background:var(--bg)}
+.eq-list::-webkit-scrollbar-thumb{background:var(--line2);border-radius:2px}
+.eq-item{display:grid;grid-template-columns:52px 1fr;gap:0 7px;
+  padding:6px 8px;margin-bottom:3px;border-radius:2px;
+  background:var(--bg3);border:1px solid var(--line);
+  cursor:pointer;transition:background .15s;position:relative}
+.eq-item::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px}
+.eq-item:hover{background:var(--bg4);border-color:var(--line2)}
+.mag-col{display:flex;flex-direction:column;align-items:center;justify-content:center}
+.mag-n{font-size:18px;font-weight:bold;line-height:1}
+.mag-s{font-size:7px;color:var(--muted);letter-spacing:1px;margin-top:2px}
+.int-badge{font-size:9px;padding:0 4px;border-radius:2px;
+  font-weight:bold;margin-top:2px;text-align:center}
+.info-col{min-width:0;padding:1px 0}
+.eq-loc{font-size:10px;color:var(--text);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;margin-bottom:3px}
+.eq-meta{display:flex;gap:6px;font-size:9px;color:var(--muted)}
+.eq-ago{color:var(--cyan)}
+.eq-src{color:var(--dim);font-size:8px}
+.m0::before{background:var(--c0)}.m0 .mag-n{color:var(--c0)}
+.m1::before{background:var(--c1)}.m1 .mag-n{color:var(--c1)}
+.m2::before{background:var(--c2)}.m2 .mag-n{color:var(--c2)}
+.m3::before{background:var(--c3)}.m3 .mag-n{color:var(--c3)}
+.m4::before{background:var(--c4)}.m4 .mag-n{color:var(--c4)}
+.m5::before{background:var(--c5)}.m5 .mag-n{color:var(--c5)}
+@keyframes slide-in{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)}}
+.eq-item.new{animation:slide-in .4s ease-out}
+@keyframes ring-pulse{0%{box-shadow:0 0 0 0 rgba(239,68,68,.6)}
+  70%{box-shadow:0 0 0 8px rgba(239,68,68,0)}100%{box-shadow:0 0 0 0 rgba(239,68,68,0)}}
+.m4 .mag-col,.m5 .mag-col{border-radius:3px;animation:ring-pulse 2s ease-out 4}
+.ph{text-align:center;padding:20px 8px;color:var(--dim);font-size:10px;line-height:2.2}
+
+/* map */
+#map-wrap{flex:1;position:relative;background:#04060e;min-width:0}
+#map{width:100%;height:100%}
+.map-ovl{position:absolute;top:8px;left:50%;transform:translateX(-50%);
+  background:rgba(8,10,18,.9);border:1px solid var(--line2);
+  padding:4px 14px;border-radius:14px;font-size:10px;
+  color:var(--cyan);z-index:1000;pointer-events:none;white-space:nowrap;letter-spacing:1px}
+#legend{position:absolute;bottom:32px;right:10px;
+  background:rgba(8,10,18,.92);border:1px solid var(--line);
+  padding:8px 12px;border-radius:3px;z-index:1000;font-size:10px;line-height:2}
+.lg-t{color:var(--cyan);font-size:9px;letter-spacing:2px;margin-bottom:4px}
+.lg-r{display:flex;align-items:center;gap:7px;color:var(--muted)}
+.lg-c{border-radius:50%;border:1.5px solid;flex-shrink:0}
+
+/* leaflet */
+.leaflet-container{background:#04060e}
+.leaflet-popup-content-wrapper{background:var(--bg2);border:1px solid var(--line2);
+  border-radius:3px;color:var(--text);font-family:'Courier New',monospace}
+.leaflet-popup-content{font-size:11px;line-height:1.9;margin:8px 12px}
+.leaflet-popup-tip{background:var(--bg2)}
+.leaflet-control-zoom a{background:var(--bg2)!important;color:var(--cyan)!important;
+  border-color:var(--line)!important}
+.leaflet-control-zoom a:hover{background:var(--bg3)!important}
+.leaflet-control-attribution{background:rgba(8,10,18,.7)!important;
+  color:var(--dim)!important;font-size:9px}
+.leaflet-control-attribution a{color:var(--dim)!important}
+.leaflet-attribution-flag{display:none}
+
+/* footer */
+#ftr{height:26px;display:flex;align-items:center;justify-content:space-between;
+  padding:0 12px;background:var(--bg2);border-top:1px solid var(--line);
+  font-size:9px;color:var(--dim);flex-shrink:0}
+</style>
+</head>
+<body>
+
+<div id="prog"></div>
+
+<div id="ab">
+  <span>⚠ 地震速報</span>
+  <span class="ab-mag" id="ab-mag">M0.0</span>
+  <span id="ab-int" class="ab-int"></span>
+  <span id="ab-loc"></span>
+  <span style="cursor:pointer;font-size:10px;opacity:.65;margin-left:8px"
+        onclick="closeAB()">[閉じる ✕]</span>
+</div>
+
+<div id="hdr">
+  <div class="sys-title"><em>●</em> SEISMIC REALTIME MONITOR</div>
+  <div class="hbar">
+    <span style="display:flex;align-items:center;gap:5px">
+      <div class="dot live" id="ldot"></div>
+      <span id="stxt">INIT</span>
+    </span>
+    <span class="ws-tag off" id="ws-tag">WS ○</span>
+    <span>CN刷新 <span class="hv" id="cd">--</span>s</span>
+    <span>更新 <span class="hv" id="upd">--</span></span>
+    <span>JP <span class="hv" id="jpn">0</span> CN <span class="hv" id="cnn">0</span></span>
+    <button id="sbtn" onclick="toggleSound()">♪ 音效</button>
+  </div>
+</div>
+
+<div id="main">
+  <div id="left">
+    <div class="panel" id="jp-p">
+      <div class="phead">
+        <span class="ptitle">▶ 日本 / JAPAN <span style="color:var(--dim);font-size:8px">JMA LIVE</span></span>
+        <span class="pbadge" id="jp-cnt">0</span>
+      </div>
+      <div class="seis-w"><div class="seis-lbl">SEISMOGRAPH</div><canvas class="seis" id="seis-jp"></canvas></div>
+      <div class="eq-list" id="jp-list"><div class="ph">接続中...<br>waiting for WS</div></div>
+    </div>
+    <div class="panel" id="cn-p">
+      <div class="phead">
+        <span class="ptitle">▶ 中国 / CHINA <span style="color:var(--dim);font-size:8px">CENC 30s</span></span>
+        <span class="pbadge" id="cn-cnt">0</span>
+      </div>
+      <div class="seis-w"><div class="seis-lbl">SEISMOGRAPH</div><canvas class="seis" id="seis-cn"></canvas></div>
+      <div class="eq-list" id="cn-list"><div class="ph">连接中...</div></div>
+    </div>
+  </div>
+
+  <div id="map-wrap">
+    <div class="map-ovl">亚太区域 · 24h · M1.0+</div>
+    <div id="map"></div>
+    <div id="legend">
+      <div class="lg-t">MAGNITUDE</div>
+      <div class="lg-r"><div class="lg-c" style="width:5px;height:5px;border-color:var(--c0);background:rgba(61,80,102,.4)"></div>&lt; 2.0</div>
+      <div class="lg-r"><div class="lg-c" style="width:7px;height:7px;border-color:var(--c1);background:rgba(16,185,129,.4)"></div>2.0–3.0</div>
+      <div class="lg-r"><div class="lg-c" style="width:9px;height:9px;border-color:var(--c2);background:rgba(251,191,36,.4)"></div>3.0–4.0</div>
+      <div class="lg-r"><div class="lg-c" style="width:12px;height:12px;border-color:var(--c3);background:rgba(249,115,22,.4)"></div>4.0–5.0</div>
+      <div class="lg-r"><div class="lg-c" style="width:15px;height:15px;border-color:var(--c4);background:rgba(239,68,68,.4)"></div>5.0–7.0</div>
+      <div class="lg-r"><div class="lg-c" style="width:20px;height:20px;border-color:var(--c5);background:rgba(244,63,94,.4)"></div>≥ 7.0</div>
+    </div>
+  </div>
+</div>
+
+<div id="ftr">
+  <span>JP: P2P地震情報 WebSocket (JMA) &nbsp;·&nbsp; CN: 中国地震台网 CENC via wolfx.jp</span>
+  <span id="total-s">TOTAL 0 EVENTS</span>
+  <span>DATA FOR REFERENCE ONLY · 仅供参考</span>
+</div>
+
+<script>
+/* ══════════════════════════════════════
+   CONSTANTS & STATE
+══════════════════════════════════════ */
+const CN_REFRESH = 30;
+const CN_REGION  = { minlat:15, maxlat:55, minlon:70, maxlon:140 };
+const P_SPD = 6.0;   // P-wave km/s
+const S_SPD = 3.5;   // S-wave km/s
+const WAVE_MAX_KM = 2200;
+
+let map;
+let markersJP = {}, markersCN = {};
+let knownJP = new Map();  // id -> item
+let knownCN = new Set();
+let firstCN  = true;
+let soundOn  = true, audioCtx = null;
+let cnCd = CN_REFRESH;
+let userPanning = false;      // suppress auto-zoom while user is interacting
+
+/* seismograph */
+const seisData = { jp: new Array(300).fill(0), cn: new Array(300).fill(0) };
+
+/* wave animation */
+let activeWaves = [];  // { ts, lat, lon, depth, pCircle, sCircle, intCircles }
+
+/* ══════════════════════════════════════
+   JMA INTENSITY SCALE HELPERS
+══════════════════════════════════════ */
+const INT_META = {
+  10: { label:'震度1', color:'#b0c8f0', bg:'#1a2840' },
+  20: { label:'震度2', color:'#60aaff', bg:'#0d2050' },
+  30: { label:'震度3', color:'#40cc80', bg:'#0a2818' },
+  40: { label:'震度4', color:'#e8d000', bg:'#2a2400' },
+  45: { label:'震度5弱', color:'#ff9900', bg:'#2a1800' },
+  50: { label:'震度5強', color:'#ff6600', bg:'#2a1000' },
+  55: { label:'震度6弱', color:'#ee2200', bg:'#280600' },
+  60: { label:'震度6強', color:'#cc0000', bg:'#220000' },
+  70: { label:'震度7',   color:'#cc00cc', bg:'#1a001a' },
+};
+function intMeta(s) {
+  const keys = [70,60,55,50,45,40,30,20,10];
+  for (const k of keys) if (s >= k) return INT_META[k];
+  return null;
+}
+function intLabel(s) { return intMeta(s)?.label ?? ''; }
+function intColor(s) { return intMeta(s)?.color ?? '#555'; }
+
+/* Estimate intensity zone radii (km) for map circles */
+function intensityZones(mag, depth) {
+  const d = Math.max(depth || 10, 5);
+  const zones = [];
+  // Rough attenuation: R_surface where intensity ≥ threshold
+  // Formula: log10(R_hypo) ≈ 0.5*M - 0.5*I - 1.7  (very simplified)
+  const levels = [
+    { scale:40, I:4 },
+    { scale:30, I:3 },
+    { scale:20, I:2 },
+    { scale:10, I:1 },
+  ];
+  for (const lv of levels) {
+    const logR = 0.5*mag - 0.5*lv.I - 1.7;
+    const Rhypo = Math.pow(10, logR) * 100;  // km, scaled to reasonable range
+    const Rsurface = Math.sqrt(Math.max(0, Rhypo*Rhypo - d*d));
+    if (Rsurface > 2 && Rsurface < 2000) {
+      zones.push({ scale: lv.scale, radiusKm: Rsurface });
+    }
+  }
+  return zones;
+}
+
+/* ══════════════════════════════════════
+   SEISMOGRAPH
+══════════════════════════════════════ */
+function drawSeis(id, data, color) {
+  const c = document.getElementById(id); if (!c) return;
+  const dpr = window.devicePixelRatio || 1;
+  c.width  = c.offsetWidth  * dpr;
+  c.height = c.offsetHeight * dpr;
+  const ctx = c.getContext('2d'), W = c.width, H = c.height, mid = H * .55;
+  ctx.clearRect(0,0,W,H);
+  ctx.strokeStyle = 'rgba(30,45,74,.5)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0,mid); ctx.lineTo(W,mid); ctx.stroke();
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5*dpr; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  const step = W / data.length;
+  data.forEach((v,i) => {
+    const x = i*step, y = mid - v*(H*.42);
+    i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+}
+function pushSeis(key, spike) {
+  const d = seisData[key]; d.shift(); d.push(spike);
+  for (let i = d.length-2; i >= 0; i--) d[i] *= .955;
+}
+function tickSeis() {
+  pushSeis('jp', 0); pushSeis('cn', 0);
+  drawSeis('seis-jp', seisData.jp, 'rgba(244,63,94,.85)');
+  drawSeis('seis-cn', seisData.cn, 'rgba(251,191,36,.85)');
+  requestAnimationFrame(tickSeis);
+}
+
+/* ══════════════════════════════════════
+   AUDIO  — EEW-style approximation
+   Kotoho7 uses JMA/NHK alert tones:
+   ascending 3-note + sustained warning.
+   We approximate with Web Audio.
+══════════════════════════════════════ */
+function getAC() {
+  if (!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+  return audioCtx;
+}
+function addOsc(ctx, freq, type, start, dur, vol) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.connect(g); g.connect(ctx.destination);
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0, start);
+  g.gain.linearRampToValueAtTime(vol, start + 0.015);
+  g.gain.setValueAtTime(vol, start + dur - 0.03);
+  g.gain.linearRampToValueAtTime(0, start + dur);
+  o.start(start); o.stop(start + dur + 0.01);
+}
+function playEEW(intScale, mag) {
+  if (!soundOn) return;
+  try {
+    const ctx = getAC(), t = ctx.currentTime;
+    if (intScale >= 50) {
+      // 緊急地震速報 — urgent ascending triplets × 2  (large quake)
+      for (let r = 0; r < 2; r++) {
+        const off = r * 1.05;
+        addOsc(ctx, 880,  'square', t+off+0.00, 0.14, 0.22);
+        addOsc(ctx, 1100, 'square', t+off+0.18, 0.14, 0.22);
+        addOsc(ctx, 1320, 'square', t+off+0.36, 0.14, 0.22);
+        // sustained warning tone
+        addOsc(ctx, 880,  'sine',   t+off+0.55, 0.40, 0.18);
+      }
+    } else if (intScale >= 30) {
+      // 震度3-4 medium alert — "チャラン" two-note descend
+      addOsc(ctx, 1046, 'sine', t+0.00, 0.18, 0.18);
+      addOsc(ctx, 880,  'sine', t+0.22, 0.22, 0.18);
+      if (intScale >= 40) {
+        addOsc(ctx, 1046, 'sine', t+0.55, 0.18, 0.15);
+        addOsc(ctx, 880,  'sine', t+0.77, 0.22, 0.15);
+      }
+    } else {
+      // 震度1-2 gentle ping
+      addOsc(ctx, 880, 'sine', t, 0.12, 0.10);
+    }
+  } catch(e) {}
+}
+
+/* ══════════════════════════════════════
+   MAP
+══════════════════════════════════════ */
+function initMap() {
+  map = L.map('map', { center:[36,128], zoom:5, zoomControl:true, attributionControl:true });
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    attribution:'&copy; <a href="https://carto.com">CartoDB</a>',
+    subdomains:'abcd', maxZoom:19
+  }).addTo(map);
+  // track user interaction to pause auto-zoom
+  map.on('mousedown touchstart', () => { userPanning = true; });
+  map.on('moveend', () => { setTimeout(() => { userPanning = false; }, 3000); });
+}
+
+/* ══════════════════════════════════════
+   WAVE ANIMATION
+══════════════════════════════════════ */
+function launchWaves(lat, lon, depth, mag, originTs, intScale) {
+  if (!lat || !lon) return;
+  const dep = Math.max(depth || 10, 5);
+
+  const pCircle = L.circle([lat,lon], {
+    radius:1, color:'#6699ff', fillColor:'transparent',
+    weight:2, dashArray:'6,5', opacity:.9
+  }).addTo(map);
+
+  const sCircle = L.circle([lat,lon], {
+    radius:1, color:'#ff5533', fillColor:'rgba(255,85,51,.04)',
+    weight:2.5, opacity:.8
+  }).addTo(map);
+
+  // Intensity zone rings (static, show immediately)
+  const intCircles = [];
+  if (mag >= 3) {
+    intensityZones(mag, dep).forEach(z => {
+      const c = L.circle([lat,lon], {
+        radius: z.radiusKm * 1000,
+        color: intColor(z.scale), fillColor: intColor(z.scale),
+        weight: 1, opacity: .35, fillOpacity: .06,
+        dashArray: '3,6'
+      }).addTo(map);
+      intCircles.push(c);
+    });
+  }
+
+  activeWaves.push({ ts: originTs, lat, lon, depth: dep, pCircle, sCircle, intCircles });
+}
+
+function updateWaves() {
+  const now = Date.now();
+  const toRemove = [];
+  activeWaves.forEach((w, idx) => {
+    const elapsed = (now - w.ts) / 1000;
+    const pDist = elapsed * P_SPD;
+    const sDist = elapsed * S_SPD;
+    const dep   = w.depth;
+
+    const pSurf = Math.sqrt(Math.max(0, pDist*pDist - dep*dep));
+    const sSurf = Math.sqrt(Math.max(0, sDist*sDist - dep*dep));
+
+    if (pSurf > 0) w.pCircle.setRadius(pSurf * 1000);
+    if (sSurf > 0) w.sCircle.setRadius(sSurf * 1000);
+
+    const pFade = Math.max(0, 1 - pSurf / WAVE_MAX_KM);
+    const sFade = Math.max(0, 1 - sSurf / WAVE_MAX_KM);
+    w.pCircle.setStyle({ opacity: pFade * .9 });
+    w.sCircle.setStyle({ opacity: sFade * .75, fillOpacity: sFade * .05 });
+
+    if (pSurf >= WAVE_MAX_KM) toRemove.push(idx);
+  });
+  toRemove.reverse().forEach(i => {
+    const w = activeWaves.splice(i, 1)[0];
+    map.removeLayer(w.pCircle);
+    map.removeLayer(w.sCircle);
+    w.intCircles.forEach(c => map.removeLayer(c));
+  });
+  requestAnimationFrame(updateWaves);
+}
+
+/* ══════════════════════════════════════
+   ALERT BANNER
+══════════════════════════════════════ */
+let abTimer = null;
+function showAlert(mag, intScale, loc, isJP) {
+  document.getElementById('ab-mag').textContent = `M${mag.toFixed(1)}`;
+  const im = intMeta(intScale);
+  const intEl = document.getElementById('ab-int');
+  if (im) {
+    intEl.textContent = im.label;
+    intEl.style.background = im.bg;
+    intEl.style.color = im.color;
+    intEl.style.border = `1px solid ${im.color}`;
+  } else {
+    intEl.textContent = '';
+  }
+  document.getElementById('ab-loc').textContent = loc;
+  document.getElementById('ab').classList.add('on');
+  clearTimeout(abTimer);
+  abTimer = setTimeout(closeAB, 15000);
+}
+window.closeAB = () => document.getElementById('ab').classList.remove('on');
+
+/* ══════════════════════════════════════
+   MAG HELPERS
+══════════════════════════════════════ */
+function magCls(m) {
+  if (m>=7) return 'm5'; if (m>=5) return 'm4'; if (m>=4) return 'm3';
+  if (m>=3) return 'm2'; if (m>=2) return 'm1'; return 'm0';
+}
+const COLS = ['#3d5066','#10b981','#fbbf24','#f97316','#ef4444','#f43f5e'];
+function magCol(m) {
+  if (m>=7) return COLS[5]; if (m>=5) return COLS[4]; if (m>=4) return COLS[3];
+  if (m>=3) return COLS[2]; if (m>=2) return COLS[1]; return COLS[0];
+}
+function magR(m) {
+  if (m>=7) return 22; if (m>=5) return 16; if (m>=4) return 12;
+  if (m>=3) return 8;  if (m>=2) return 6;  return 4;
+}
+function magLbl(m) {
+  if (m>=7) return '巨震'; if (m>=5) return '強震'; if (m>=4) return '中強';
+  if (m>=3) return '中震'; if (m>=2) return '弱震'; return '微震';
+}
+
+/* ══════════════════════════════════════
+   TIME
+══════════════════════════════════════ */
+const p2t = s => new Date(s.replace(/\//g,'-').replace(' ','T')+'+09:00').getTime();
+const fmt = ts => {
+  const d=new Date(ts), p=n=>String(n).padStart(2,'0');
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
+function ago(ts) {
+  const s = Math.floor((Date.now()-ts)/1000);
+  if (s<60)   return `${s}秒前`;
+  if (s<3600) return `${Math.floor(s/60)}分钟前`;
+  if (s<86400)return `${Math.floor(s/3600)}小时前`;
+  return `${Math.floor(s/86400)}天前`;
+}
+let agoTimer = null;
+function scheduleAgoRefresh() {
+  clearInterval(agoTimer);
+  agoTimer = setInterval(() => {
+    document.querySelectorAll('[data-ts]').forEach(el => {
+      el.textContent = ago(parseInt(el.dataset.ts));
+    });
+  }, 20000);
+}
+
+/* ══════════════════════════════════════
+   AUTO-ZOOM
+══════════════════════════════════════ */
+function autoZoom(lat, lon, mag) {
+  if (userPanning || !lat || !lon) return;
+  const z = mag>=6 ? 5 : mag>=5 ? 6 : mag>=4 ? 7 : mag>=3 ? 7 : 8;
+  map.flyTo([lat, lon], z, { animate:true, duration:1.2 });
+}
+
+/* ══════════════════════════════════════
+   RENDER HELPERS
+══════════════════════════════════════ */
+function addMarker(item, store) {
+  // P2P API returns -200/-200 when coordinates are unknown
+  if (!item.lat || !item.lon || item.lat < -90 || item.lat > 90 || item.lon < -180 || item.lon > 180) return;
+  const col = magCol(item.mag), r = magR(item.mag);
+  const im  = intMeta(item.intScale||0);
+  const m = L.circleMarker([item.lat, item.lon], {
+    radius:r, fillColor:col, color:col,
+    weight:1.5, opacity:.9, fillOpacity:.38
+  }).addTo(map);
+  m.bindPopup(
+    `<b style="color:${col}">M${item.mag.toFixed(1)}</b>`+
+    (im ? ` <span style="color:${im.color}">${im.label}</span>` : '')+
+    `<br>${item.place}<br>深度 ${(item.depth||0).toFixed(0)} km<br>`+
+    `<span style="color:var(--muted)">经度 ${item.lon.toFixed(3)}° &nbsp;纬度 ${item.lat.toFixed(3)}°</span><br>`+
+    `<span style="color:var(--muted)">${fmt(item.ts)}</span>`
+  );
+  store[item.id] = m;
+}
+function removeMarkers(store) {
+  Object.values(store).forEach(m => map.removeLayer(m));
+  Object.keys(store).forEach(k => delete store[k]);
+}
+
+/* ══════════════════════════════════════
+   JAPAN — P2P WEBSOCKET  +  REST init
+══════════════════════════════════════ */
+let jpItems = [];   // sorted by ts desc
+let wsRetry  = 1000;
+let ws       = null;
+
+function parseP2P(item) {
+  const eq = item.earthquake, h = eq?.hypocenter;
+  if (!h || !h.magnitude || h.magnitude < 0) return null;
+  const ts = p2t(eq.time);
+  if (Date.now() - ts > 86400000) return null;
+  return {
+    id:       String(item.id),
+    mag:      h.magnitude,
+    lat:      h.latitude,
+    lon:      h.longitude,
+    depth:    h.depth ?? 10,
+    place:    h.name || '不明',
+    ts,
+    intScale: eq.maxScale ?? -1,
+    src:      'JMA'
+  };
+}
+
+function renderJP(newItems, triggerWave) {
+  document.getElementById('jp-cnt').textContent = jpItems.length;
+  document.getElementById('jpn').textContent    = jpItems.length;
+  document.getElementById('total-s').textContent =
+    `TOTAL ${jpItems.length + parseInt(document.getElementById('cnn').textContent||0)} EVENTS`;
+
+  // sound + alert + wave for truly new items
+  if (triggerWave && newItems.length) {
+    const sorted = [...newItems].sort((a,b) => b.mag - a.mag);
+    const top    = sorted[0];
+    playEEW(top.intScale ?? 0, top.mag);
+    if (top.mag >= 3) {
+      showAlert(top.mag, top.intScale ?? 0, top.place, true);
+      autoZoom(top.lat, top.lon, top.mag);
+    }
+    sorted.forEach(it => {
+      const spike = Math.min(1, it.mag/6);
+      for (let i=0; i<8; i++) setTimeout(() => pushSeis('jp', spike*(1-i*.12)), i*50);
+      launchWaves(it.lat, it.lon, it.depth, it.mag, it.ts, it.intScale ?? 0);
+    });
+  }
+
+  // rebuild markers
+  removeMarkers(markersJP);
+  jpItems.forEach(it => addMarker(it, markersJP));
+
+  // rebuild list HTML
+  const newSet = new Set((triggerWave ? newItems : []).map(x => x.id));
+  const html = jpItems.map(it => {
+    const ms = it.mag.toFixed(1), dep = (it.depth||0).toFixed(0);
+    const cls = magCls(it.mag), nc = newSet.has(it.id) ? 'new' : '';
+    const im  = intMeta(it.intScale || 0);
+    const intHtml = im
+      ? `<div class="int-badge" style="background:${im.bg};color:${im.color};
+           border:1px solid ${im.color}">${im.label}</div>` : '';
+    return `<div class="eq-item ${cls} ${nc}"
+        onclick="gotoMarker(${it.lat},${it.lon},'${it.id}','jp')">
+      <div class="mag-col">
+        <div class="mag-n">M${ms}</div>
+        <div class="mag-s">${magLbl(it.mag)}</div>
+        ${intHtml}
+      </div>
+      <div class="info-col">
+        <div class="eq-loc" title="${it.place}">${it.place}</div>
+        <div class="eq-meta">
+          <span class="eq-ago" data-ts="${it.ts}">${ago(it.ts)}</span>
+          <span>↓${dep}km</span>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+  document.getElementById('jp-list').innerHTML = html || '<div class="ph">暂无记录</div>';
+  scheduleAgoRefresh();
+}
+
+/* Initial REST load */
+async function loadJPHistory() {
+  try {
+    const res = await fetch('https://api.p2pquake.net/v2/history?codes=551&limit=100');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const cutoff = Date.now() - 86400000;
+    const items = data.map(parseP2P).filter(Boolean)
+      .filter(it => it.ts > cutoff)
+      .sort((a,b) => b.ts - a.ts);
+    items.forEach(it => knownJP.set(it.id, it));
+    jpItems = [...knownJP.values()].sort((a,b) => b.ts - a.ts);
+    renderJP([], false);  // historical load — no waves/sound
+  } catch(e) {
+    document.getElementById('jp-list').innerHTML =
+      `<div class="ph" style="color:#ef4444">初期ロード失敗<br><span style="font-size:9px">${e.message}</span></div>`;
+  }
+}
+
+/* WebSocket */
+function initWS() {
+  const wsTag = document.getElementById('ws-tag');
+  try {
+    ws = new WebSocket('wss://api.p2pquake.net/v2/ws');
+  } catch(e) { scheduleWSRetry(); return; }
+
+  ws.onopen = () => {
+    wsTag.textContent = 'WS ●';
+    wsTag.className = 'ws-tag on';
+    wsRetry = 1000;
+  };
+
+  ws.onmessage = e => {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    if (msg.code !== 551) return;
+
+    const item = parseP2P(msg);
+    if (!item) return;
+    if (knownJP.has(item.id)) return;  // already known
+
+    knownJP.set(item.id, item);
+    // Prune entries older than 24h
+    const cutoff = Date.now() - 86400000;
+    for (const [id, it] of knownJP) if (it.ts < cutoff) knownJP.delete(id);
+    jpItems = [...knownJP.values()].sort((a,b) => b.ts - a.ts);
+
+    renderJP([item], true);  // trigger waves + sound
+  };
+
+  ws.onclose = () => {
+    wsTag.textContent = 'WS ○';
+    wsTag.className = 'ws-tag off';
+    scheduleWSRetry();
+  };
+  ws.onerror = () => ws.close();
+}
+
+function scheduleWSRetry() {
+  setTimeout(initWS, wsRetry);
+  wsRetry = Math.min(wsRetry * 1.5, 30000);
+}
+
+/* ══════════════════════════════════════
+   CHINA — CENC via wolfx.jp aggregator
+   Returns CENC reviewed catalog in JSON.
+   Time field is China Standard Time (UTC+8).
+══════════════════════════════════════ */
+async function fetchCN() {
+  const res = await fetch('https://api.wolfx.jp/cenc_eqlist.json');
+  if (!res.ok) throw new Error(`wolfx HTTP ${res.status}`);
+  const raw = await res.json();
+  const cutoff = Date.now() - 86400000;
+  const items = [];
+  for (const [key, eq] of Object.entries(raw)) {
+    if (key === 'md5' || !eq.time) continue;
+    const lat = parseFloat(eq.latitude);
+    const lon = parseFloat(eq.longitude);
+    const mag = parseFloat(eq.magnitude);
+    if (isNaN(lat) || isNaN(lon) || isNaN(mag)) continue;
+    // Filter for China mainland + surrounding region
+    if (lat < 15 || lat > 55 || lon < 70 || lon > 140) continue;
+    if (mag < 1.0) continue;
+    // time is CST (UTC+8)
+    const ts = new Date(eq.time.replace(' ', 'T') + '+08:00').getTime();
+    if (ts < cutoff) continue;
+    items.push({
+      id:    eq.EventID || key,
+      mag,
+      lat,
+      lon,
+      depth: parseFloat(eq.depth) || 0,
+      place: eq.location || eq.placeName || '未知',
+      ts,
+      intScale: 0,
+      src: 'CENC'
+    });
+  }
+  return items.sort((a, b) => b.ts - a.ts);
+}
+
+function renderCN(items) {
+  document.getElementById('cn-cnt').textContent = items.length;
+  document.getElementById('cnn').textContent    = items.length;
+  document.getElementById('total-s').textContent =
+    `TOTAL ${jpItems.length + items.length} EVENTS`;
+
+  const newItems = firstCN ? [] : items.filter(f => !knownCN.has(f.id));
+  knownCN.clear(); items.forEach(f => knownCN.add(f.id));
+
+  if (newItems.length) {
+    newItems.sort((a,b) => b.mag - a.mag);
+    const top = newItems[0];
+    const spike = Math.min(1, top.mag / 6);
+    for (let i=0; i<8; i++) setTimeout(() => pushSeis('cn', spike*(1-i*.12)), i*55);
+    newItems.slice(0,2).forEach((f,i) =>
+      setTimeout(() => beepCN(f.mag), i*350)
+    );
+    if (top.mag >= 3) {
+      showAlert(top.mag, 0, top.place, false);
+      autoZoom(top.lat, top.lon, top.mag);
+      launchWaves(top.lat, top.lon, top.depth, top.mag, top.ts, 0);
+    }
+  }
+
+  removeMarkers(markersCN);
+  const newSet = new Set(newItems.map(f => f.id));
+  items.forEach(f => addMarker(f, markersCN));
+
+  const html = items.map(f => {
+    const ms = f.mag.toFixed(1), dep = f.depth.toFixed(0);
+    const cls = magCls(f.mag), nc = newSet.has(f.id) ? 'new' : '';
+    return `<div class="eq-item ${cls} ${nc}"
+        onclick="gotoMarker(${f.lat},${f.lon},'${f.id}','cn')">
+      <div class="mag-col">
+        <div class="mag-n">M${ms}</div>
+        <div class="mag-s">${magLbl(f.mag)}</div>
+      </div>
+      <div class="info-col">
+        <div class="eq-loc" title="${f.place}">${f.place}</div>
+        <div class="eq-meta">
+          <span class="eq-ago" data-ts="${f.ts}">${ago(f.ts)}</span>
+          <span>↓${dep}km</span>
+          <span class="eq-src">CENC</span>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+  document.getElementById('cn-list').innerHTML = html || '<div class="ph">暂无记录</div>';
+  firstCN = false;
+}
+
+function beepCN(mag) {
+  if (!soundOn) return;
+  try {
+    const ctx = getAC(), t = ctx.currentTime;
+    if (mag >= 5) {
+      addOsc(ctx, 660, 'sine', t,      0.18, 0.16);
+      addOsc(ctx, 440, 'sine', t+0.22, 0.22, 0.16);
+    } else {
+      addOsc(ctx, 660, 'sine', t, 0.12, 0.10);
+    }
+  } catch(e){}
+}
+
+async function updateCN() {
+  setStatus('loading');
+  try {
+    const data = await fetchCN();
+    renderCN(data);
+    const ts = new Date().toLocaleTimeString('zh-CN',{hour12:false});
+    document.getElementById('upd').textContent = ts;
+    document.title = `地震速報 [${ts}]`;
+    setStatus('ok');
+    animProg();
+  } catch(e) {
+    setStatus('error');
+    if (firstCN) document.getElementById('cn-list').innerHTML =
+      `<div class="ph" style="color:#ef4444">USGS 连接失败<br><span style="font-size:9px">${e.message}</span></div>`;
+  }
+  cnCd = CN_REFRESH;
+}
+
+/* ══════════════════════════════════════
+   STATUS / PROGRESS
+══════════════════════════════════════ */
+function setStatus(s) {
+  const d = document.getElementById('ldot'), t = document.getElementById('stxt');
+  ({ok:()=>{d.className='dot live';t.textContent='LIVE'},
+    loading:()=>{d.className='dot warn';t.textContent='FETCHING'},
+    error:()=>{d.className='dot err';t.textContent='ERROR'}})[s]?.();
+}
+function animProg() {
+  const b = document.getElementById('prog');
+  b.style.transition = 'none'; b.style.width = '0%';
+  requestAnimationFrame(() => {
+    b.style.transition = `width ${CN_REFRESH}s linear`;
+    b.style.width = '100%';
+  });
+}
+
+/* goto */
+window.gotoMarker = function(lat, lon, id, region) {
+  if (!lat||!lon) return;
+  map.setView([lat, lon], 8, {animate:true});
+  const m = (region === 'cn' ? markersCN : markersJP)[id];
+  if (m) setTimeout(() => m.openPopup(), 450);
+};
+
+/* ══════════════════════════════════════
+   SOUND TOGGLE
+══════════════════════════════════════ */
+window.toggleSound = function() {
+  soundOn = !soundOn;
+  const b = document.getElementById('sbtn');
+  b.textContent = soundOn ? '♪ 音効' : '♪ 静音';
+  b.classList.toggle('off', !soundOn);
+  if (soundOn) try { getAC(); } catch(e){}
+};
+
+/* ══════════════════════════════════════
+   INIT
+══════════════════════════════════════ */
+initMap();
+requestAnimationFrame(updateWaves);
+requestAnimationFrame(tickSeis);
+
+loadJPHistory().then(() => initWS());
+updateCN();
+
+// CN polling countdown
+setInterval(() => {
+  cnCd = Math.max(0, cnCd - 1);
+  document.getElementById('cd').textContent = cnCd || '--';
+  if (cnCd === 0) updateCN();
+}, 1000);
+</script>
+</body>
+</html>
