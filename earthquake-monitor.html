@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>地震速報</title>
+<title>地震速報 v2</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
@@ -58,11 +58,11 @@ body::after{content:'';position:fixed;inset:0;pointer-events:none;z-index:9999;
 .ws-tag{font-size:9px;padding:1px 5px;border-radius:2px;border:1px solid var(--line2)}
 .ws-tag.on{color:var(--cyan);border-color:var(--cyan)}
 .ws-tag.off{color:var(--muted);border-color:var(--line)}
-#sbtn{background:var(--bg3);border:1px solid var(--line2);color:var(--cyan);
+#sbtn,#followbtn{background:var(--bg3);border:1px solid var(--line2);color:var(--cyan);
   padding:2px 10px;border-radius:2px;cursor:pointer;font:10px/1.8 inherit;
   transition:background .15s}
-#sbtn:hover{background:var(--bg4)}
-#sbtn.off{color:var(--dim);border-color:var(--line)}
+#sbtn:hover,#followbtn:hover{background:var(--bg4)}
+#sbtn.off,#followbtn.off{color:var(--dim);border-color:var(--line)}
 
 /* layout */
 #main{display:flex;height:calc(100vh - 44px - 26px);overflow:hidden}
@@ -175,6 +175,7 @@ canvas.seis{display:block;width:100%;height:100%}
     <span>CN刷新 <span class="hv" id="cd">--</span>s</span>
     <span>更新 <span class="hv" id="upd">--</span></span>
     <span>JP <span class="hv" id="jpn">0</span> CN <span class="hv" id="cnn">0</span></span>
+    <button id="followbtn" onclick="toggleFollow()">⌖ 跟随</button>
     <button id="sbtn" onclick="toggleSound()">♪ 音效</button>
   </div>
 </div>
@@ -215,7 +216,7 @@ canvas.seis{display:block;width:100%;height:100%}
 </div>
 
 <div id="ftr">
-  <span>JP: P2P地震情報 WebSocket (JMA) &nbsp;·&nbsp; CN: 中国地震台网 CENC via wolfx.jp</span>
+  <span id="cn-source-status">JP: P2P地震情報 WebSocket (JMA) &nbsp;·&nbsp; CN: CENC via wolfx.jp · 等待数据</span>
   <span id="total-s">TOTAL 0 EVENTS</span>
   <span>DATA FOR REFERENCE ONLY · 仅供参考</span>
 </div>
@@ -238,6 +239,9 @@ let firstCN  = true;
 let soundOn  = true, audioCtx = null;
 let cnCd = CN_REFRESH;
 let userPanning = false;      // suppress auto-zoom while user is interacting
+let cnSignature = '';
+let lastAutoZoom = 0;
+let autoFollow = true;
 
 /* seismograph */
 const seisData = { jp: new Array(300).fill(0), cn: new Array(300).fill(0) };
@@ -266,6 +270,10 @@ function intMeta(s) {
 }
 function intLabel(s) { return intMeta(s)?.label ?? ''; }
 function intColor(s) { return intMeta(s)?.color ?? '#555'; }
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
 
 /* Estimate intensity zone radii (km) for map circles */
 function intensityZones(mag, depth) {
@@ -523,7 +531,9 @@ function scheduleAgoRefresh() {
    AUTO-ZOOM
 ══════════════════════════════════════ */
 function autoZoom(lat, lon, mag) {
-  if (userPanning || !lat || !lon) return;
+  if (!autoFollow || userPanning || !lat || !lon) return;
+  if (Date.now() - lastAutoZoom < 10000) return;
+  lastAutoZoom = Date.now();
   const z = mag>=6 ? 5 : mag>=5 ? 6 : mag>=4 ? 7 : mag>=3 ? 7 : 8;
   map.flyTo([lat, lon], z, { animate:true, duration:1.2 });
 }
@@ -543,8 +553,9 @@ function addMarker(item, store) {
   m.bindPopup(
     `<b style="color:${col}">M${item.mag.toFixed(1)}</b>`+
     (im ? ` <span style="color:${im.color}">${im.label}</span>` : '')+
-    `<br>${item.place}<br>深度 ${(item.depth||0).toFixed(0)} km<br>`+
+    `<br>${esc(item.place)}<br>深度 ${(item.depth||0).toFixed(0)} km<br>`+
     `<span style="color:var(--muted)">经度 ${item.lon.toFixed(3)}° &nbsp;纬度 ${item.lat.toFixed(3)}°</span><br>`+
+    `<span style="color:var(--dim)">震度圈为估算范围</span><br>`+
     `<span style="color:var(--muted)">${fmt(item.ts)}</span>`
   );
   store[item.id] = m;
@@ -622,7 +633,7 @@ function renderJP(newItems, triggerWave) {
         ${intHtml}
       </div>
       <div class="info-col">
-        <div class="eq-loc" title="${it.place}">${it.place}</div>
+        <div class="eq-loc" title="${esc(it.place)}">${esc(it.place)}</div>
         <div class="eq-meta">
           <span class="eq-ago" data-ts="${it.ts}">${ago(it.ts)}</span>
           <span>↓${dep}km</span>
@@ -736,6 +747,13 @@ async function fetchCN() {
 }
 
 function renderCN(items) {
+  const signature = items.map(f => [f.id,f.ts,f.mag,f.lat,f.lon,f.depth].join(':')).join('|');
+  if (!firstCN && signature === cnSignature) {
+    document.getElementById('cn-source-status').textContent =
+      `JP: P2P地震情報 WebSocket (JMA) · CN: CENC via wolfx.jp · 数据未变化 · 接收 ${new Date().toLocaleTimeString('zh-CN',{hour12:false})}`;
+    return;
+  }
+  cnSignature = signature;
   document.getElementById('cn-cnt').textContent = items.length;
   document.getElementById('cnn').textContent    = items.length;
   document.getElementById('total-s').textContent =
@@ -773,7 +791,7 @@ function renderCN(items) {
         <div class="mag-s">${magLbl(f.mag)}</div>
       </div>
       <div class="info-col">
-        <div class="eq-loc" title="${f.place}">${f.place}</div>
+        <div class="eq-loc" title="${esc(f.place)}">${esc(f.place)}</div>
         <div class="eq-meta">
           <span class="eq-ago" data-ts="${f.ts}">${ago(f.ts)}</span>
           <span>↓${dep}km</span>
@@ -806,13 +824,15 @@ async function updateCN() {
     renderCN(data);
     const ts = new Date().toLocaleTimeString('zh-CN',{hour12:false});
     document.getElementById('upd').textContent = ts;
+    document.getElementById('cn-source-status').textContent =
+      `JP: P2P地震情報 WebSocket (JMA) · CN: CENC via wolfx.jp · 数据接收 ${ts}`;
     document.title = `地震速報 [${ts}]`;
     setStatus('ok');
     animProg();
   } catch(e) {
     setStatus('error');
     if (firstCN) document.getElementById('cn-list').innerHTML =
-      `<div class="ph" style="color:#ef4444">USGS 连接失败<br><span style="font-size:9px">${e.message}</span></div>`;
+      `<div class="ph" style="color:#ef4444">CENC 连接失败<br><span style="font-size:9px">${esc(e.message)}</span></div>`;
   }
   cnCd = CN_REFRESH;
 }
@@ -841,6 +861,13 @@ window.gotoMarker = function(lat, lon, id, region) {
   map.setView([lat, lon], 8, {animate:true});
   const m = (region === 'cn' ? markersCN : markersJP)[id];
   if (m) setTimeout(() => m.openPopup(), 450);
+};
+
+window.toggleFollow = function() {
+  autoFollow = !autoFollow;
+  const b = document.getElementById('followbtn');
+  b.textContent = autoFollow ? '⌖ 跟随' : '⌖ 锁定';
+  b.classList.toggle('off', !autoFollow);
 };
 
 /* ══════════════════════════════════════
