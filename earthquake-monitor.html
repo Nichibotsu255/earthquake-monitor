@@ -3,24 +3,25 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>地震速報 v2</title>
+<title>地震监看 · EQ</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 :root{
   --bg:#0c0f1a; --bg2:#10141f; --bg3:#161c2e; --bg4:#1c2438;
   --line:#1e2d4a; --line2:#263550;
-  --text:#ccd8f0; --muted:#4e6488; --dim:#2a3a56;
+  --text:#e4ecfb; --muted:#a1b3cc; --dim:#879bb8;
   --cyan:#22d3ee; --green:#10b981; --jp:#f43f5e; --cn:#fbbf24;
-  --c0:#3d5066; --c1:#10b981; --c2:#fbbf24;
+  --c0:#91a5bf; --c1:#34d399; --c2:#fbbf24;
   --c3:#f97316; --c4:#ef4444; --c5:#f43f5e;
 }
 html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);
-  font-family:'Courier New',Consolas,monospace;font-size:13px}
-body::after{content:'';position:fixed;inset:0;pointer-events:none;z-index:9999;
-  background:repeating-linear-gradient(0deg,transparent,transparent 2px,
-  rgba(0,0,0,.06) 2px,rgba(0,0,0,.06) 4px)}
+  font:13px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+body{display:flex;flex-direction:column;height:100dvh}
+button,select,input{font:inherit}
+button,select,input[type=range]{cursor:pointer}
 
 /* progress */
 #prog{position:fixed;top:0;left:0;height:2px;z-index:10000;
@@ -33,77 +34,92 @@ body::after{content:'';position:fixed;inset:0;pointer-events:none;z-index:9999;
   padding:9px 20px;border-bottom:2px solid #ff5555;
   background:linear-gradient(90deg,#600 0,#a00 30%,#a00 70%,#600 100%);
   font-size:14px;font-weight:bold;letter-spacing:2px;color:#fff}
-#ab.on{display:flex;animation:ablink .5s infinite alternate}
-@keyframes ablink{from{opacity:1}to{opacity:.72}}
+#ab.on{display:flex;flex-wrap:wrap}
 .ab-mag{font-size:22px;border:2px solid #ff8888;padding:2px 10px;
-  border-radius:2px;background:rgba(255,0,0,.25);
-  animation:magtxt .4s infinite alternate}
-@keyframes magtxt{from{color:#fff}to{color:#ffaaaa}}
+  border-radius:2px;background:rgba(255,0,0,.25)}
 .ab-int{font-size:14px;padding:2px 8px;border-radius:2px;font-weight:bold}
 
 /* header */
-#hdr{height:44px;display:flex;align-items:center;justify-content:space-between;
-  padding:0 14px;background:var(--bg2);border-bottom:1px solid var(--line);flex-shrink:0}
-.sys-title{font-size:13px;letter-spacing:3px;color:var(--cyan);text-transform:uppercase}
-.sys-title em{color:var(--jp);animation:blink 1.5s infinite;font-style:normal}
-@keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
-.hbar{display:flex;align-items:center;gap:14px;font-size:10px;color:var(--muted)}
-.dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;animation:dp 1.5s infinite}
-@keyframes dp{0%,100%{opacity:1}50%{opacity:.28}}
-.dot.live{background:var(--green)}
-.dot.ws{background:var(--cyan)}
-.dot.warn{background:#fbbf24}
-.dot.err{background:#ef4444;animation:none}
+#hdr{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
+  padding:9px 14px;background:var(--bg2);border-bottom:1px solid var(--line);flex-shrink:0}
+.sys-title{font-size:15px;font-weight:600;letter-spacing:1px}
+.sys-title em{color:var(--cyan);font-style:normal;margin-right:8px}
+.hbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.status-row{display:flex;gap:10px;flex-wrap:wrap}
+.sys-title a{display:inline-block;color:var(--cyan);font-size:12px;font-weight:400;text-decoration:none;letter-spacing:0;margin-left:12px;padding:4px 0}
+.sys-title a:hover{text-decoration:underline}
+body.example #hdr{border-bottom:1px solid var(--cn)}
+body.example .hbar,body.example .activity,body.example #cn-scope,body.example #prog{display:none}
+body.example #hdr{display:flex}
+body.example .sys-title{flex:1;color:var(--cn)}
+body.example .sys-title a{float:right}
+.source-state{color:#fbbf24;white-space:nowrap}
+.source-state[data-state="ok"]{color:var(--green)}
+.source-state[data-state="error"]{color:#ff879b}
 .hv{color:var(--cyan);font-weight:bold}
-.ws-tag{font-size:9px;padding:1px 5px;border-radius:2px;border:1px solid var(--line2)}
-.ws-tag.on{color:var(--cyan);border-color:var(--cyan)}
-.ws-tag.off{color:var(--muted);border-color:var(--line)}
-#sbtn,#followbtn{background:var(--bg3);border:1px solid var(--line2);color:var(--cyan);
-  padding:2px 10px;border-radius:2px;cursor:pointer;font:10px/1.8 inherit;
+#sbtn,#followbtn,#cn-scope{background:var(--bg3);border:1px solid var(--line2);color:var(--cyan);
+  padding:5px 9px;border-radius:5px;font-size:12px;
   transition:background .15s}
 #sbtn:hover,#followbtn:hover{background:var(--bg4)}
 #sbtn.off,#followbtn.off{color:var(--dim);border-color:var(--line)}
 
 /* layout */
-#main{display:flex;height:calc(100vh - 44px - 26px);overflow:hidden}
-#left{width:300px;flex-shrink:0;display:flex;flex-direction:column;
+#main{display:flex;flex:1;min-height:0;overflow:hidden}
+#left{width:clamp(300px,25vw,376px);flex-shrink:0;display:flex;flex-direction:column;
   border-right:1px solid var(--line)}
 .panel{flex:1;display:flex;flex-direction:column;background:var(--bg2);
   overflow:hidden;min-height:0}
 #jp-p{border-bottom:1px solid var(--line)}
-.phead{height:34px;padding:0 11px;flex-shrink:0;
-  display:flex;align-items:center;justify-content:space-between;
+.phead{min-height:40px;padding:5px 12px;flex-shrink:0;
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
   background:var(--bg3);border-bottom:1px solid var(--line)}
-.ptitle{font-size:10px;letter-spacing:2.5px;text-transform:uppercase;font-weight:bold}
-#jp-p .ptitle{color:var(--jp)}
+.ptitle{font-size:13px;letter-spacing:.5px;font-weight:600}
+#jp-p .ptitle{color:#ff8c9e}
 #cn-p .ptitle{color:var(--cn)}
-.pbadge{background:var(--bg);border:1px solid var(--line2);padding:1px 7px;
-  border-radius:10px;font-size:10px;color:var(--cyan)}
-.seis-w{height:32px;flex-shrink:0;background:var(--bg);
-  border-bottom:1px solid var(--line);position:relative;overflow:hidden}
-.seis-lbl{position:absolute;top:3px;left:6px;font-size:8px;color:var(--dim);letter-spacing:1px}
-canvas.seis{display:block;width:100%;height:100%}
+.pbadge{font-size:12px;color:var(--muted)}
+#cn-scope,.source-via{margin-left:auto}
+.source-via{font-size:11px;color:var(--muted)}
+.activity{display:flex;align-items:end;gap:3px;margin:8px 12px;height:24px;flex-shrink:0}
+.activity::before{content:"24h";align-self:center;color:var(--muted);font-size:11px;margin-right:4px}
+.activity span{flex:1;height:100%;display:flex;align-items:end}
+.activity i{width:100%;min-height:2px;background:var(--line2);border-radius:2px 2px 0 0}
+.activity .populated{background:#ff8c9e}
+#feed-controls{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:6px 8px;
+  border-bottom:1px solid var(--line);background:var(--bg2);font-size:12px}
+#feed-controls button{color:var(--muted);background:none;border:1px solid transparent;padding:5px 8px;border-radius:5px}
+#feed-controls button[aria-pressed="true"]{background:var(--bg4);border-color:var(--line2);color:var(--text)}
+#feed-controls label{display:flex;align-items:center;gap:5px;color:var(--muted);margin-left:auto}
+#left .panel[hidden],body.example #feed-controls{display:none}
+#all-p .activity .populated{background:var(--cyan)}
+#all-list .eq-item{display:grid;grid-template-columns:68px 1fr}
+#all-list .mag-col{flex-direction:column;margin:0;justify-content:center}
+#all-list [data-region=jp] .agency{color:#ff8c9e}
+#all-list [data-region=cn] .agency{color:var(--cn)}
+#all-list .agency{font-size:11px;display:inline-block;width:40px;font-weight:600}
+.match{color:#b8a4ff}
+#cn-p .activity .populated{background:var(--cn)}
 .eq-list{flex:1;overflow-y:auto;padding:4px;min-height:0}
 .eq-list::-webkit-scrollbar{width:3px}
 .eq-list::-webkit-scrollbar-track{background:var(--bg)}
 .eq-list::-webkit-scrollbar-thumb{background:var(--line2);border-radius:2px}
-.eq-item{display:grid;grid-template-columns:52px 1fr;gap:0 7px;
-  padding:6px 8px;margin-bottom:3px;border-radius:2px;
+.eq-item{display:grid;width:100%;text-align:left;font:inherit;color:inherit;grid-template-columns:68px 1fr;gap:0 7px;
+  padding:9px 8px;margin-bottom:3px;border-radius:4px;
   background:var(--bg3);border:1px solid var(--line);
   cursor:pointer;transition:background .15s;position:relative}
 .eq-item::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px}
-.eq-item:hover{background:var(--bg4);border-color:var(--line2)}
+.eq-item:hover,.eq-item[aria-pressed="true"]{background:var(--bg4);border-color:var(--line2)}
+button:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px}
+.mag-pending{color:#c6d1df;font-size:11px}
 .mag-col{display:flex;flex-direction:column;align-items:center;justify-content:center}
 .mag-n{font-size:18px;font-weight:bold;line-height:1}
-.mag-s{font-size:7px;color:var(--muted);letter-spacing:1px;margin-top:2px}
-.int-badge{font-size:9px;padding:0 4px;border-radius:2px;
+.int-badge{font-size:11px;padding:0 4px;border-radius:2px;
   font-weight:bold;margin-top:2px;text-align:center}
 .info-col{min-width:0;padding:1px 0}
-.eq-loc{font-size:10px;color:var(--text);white-space:nowrap;overflow:hidden;
+.eq-loc{display:block;font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis;margin-bottom:3px}
-.eq-meta{display:flex;gap:6px;font-size:9px;color:var(--muted)}
+.eq-meta{display:flex;flex-wrap:wrap;gap:2px 8px;font-size:11px;color:var(--muted)}
 .eq-ago{color:var(--cyan)}
-.eq-src{color:var(--dim);font-size:8px}
+.eq-src{color:var(--muted)}
 .m0::before{background:var(--c0)}.m0 .mag-n{color:var(--c0)}
 .m1::before{background:var(--c1)}.m1 .mag-n{color:var(--c1)}
 .m2::before{background:var(--c2)}.m2 .mag-n{color:var(--c2)}
@@ -114,12 +130,51 @@ canvas.seis{display:block;width:100%;height:100%}
 .eq-item.new{animation:slide-in .4s ease-out}
 @keyframes ring-pulse{0%{box-shadow:0 0 0 0 rgba(239,68,68,.6)}
   70%{box-shadow:0 0 0 8px rgba(239,68,68,0)}100%{box-shadow:0 0 0 0 rgba(239,68,68,0)}}
-.m4 .mag-col,.m5 .mag-col{border-radius:3px;animation:ring-pulse 2s ease-out 4}
-.ph{text-align:center;padding:20px 8px;color:var(--dim);font-size:10px;line-height:2.2}
+.m4.new .mag-col,.m5.new .mag-col{border-radius:3px;animation:ring-pulse 2s ease-out 4}
+.ph{text-align:center;padding:20px 8px;color:var(--dim);font-size:12px;line-height:2.2}
 
 /* map */
 #map-wrap{flex:1;position:relative;background:#04060e;min-width:0}
 #map{width:100%;height:100%}
+#overview{position:absolute;z-index:900;right:12px;top:84px;color:var(--cyan);background:var(--bg2);
+  border:1px solid var(--line2);font-size:12px;width:32px;height:32px;border-radius:4px}
+body.example #overview{display:none}
+#map-unavailable{position:absolute;z-index:1000;top:12px;left:12px;max-width:calc(100% - 68px);
+  background:var(--bg2);padding:5px 9px;border-radius:4px;color:var(--text);font-size:12px;pointer-events:none}
+#map-unavailable:not([hidden])~.map-ovl,#map-wrap:has(#replay-bar:not([hidden])) .map-ovl{display:none}
+#event-detail{position:absolute;z-index:1001;left:12px;bottom:22px;width:min(364px,calc(100% - 24px));
+  max-height:calc(100% - 74px);overflow:auto;overscroll-behavior:contain;background:var(--bg2);color:var(--text);
+  border:1px solid var(--line2);border-radius:9px;padding:0 14px 14px;box-shadow:0 4px 18px #03071099}
+.detail-head,.reading{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.detail-head{position:sticky;top:0;background:var(--bg2);padding:12px 0 6px;align-items:center;z-index:1}
+.detail-head h2{font-size:17px;line-height:1.45;overflow-wrap:anywhere}
+#detail-summary{font-size:13px;line-height:1.7;margin:4px 0 8px;white-space:pre-line}
+#detail-summary::first-line{font-weight:600}
+#detail-times,#report-change,#comparison-note{font-size:12px;color:var(--muted);white-space:pre-line;line-height:1.65}
+#detail-times{margin:6px 0 10px}
+#timeline,#comparison{padding:10px;background:var(--bg3);border-radius:6px;margin:10px 0}
+.report-row{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#report-type{color:var(--cyan);font-weight:600}
+#report-slider{width:100%;height:26px;accent-color:var(--cyan);margin:4px 0}
+#comparison h3{font-size:13px;font-weight:600}
+.candidate{border-top:1px solid var(--line2);padding-top:6px;margin-top:6px;white-space:pre-line;font-size:12px;line-height:1.7;overflow-wrap:anywhere}
+.candidate strong{color:var(--cn)}
+.distribution{display:flex;gap:4px;margin:6px 0 12px}
+.distribution span{flex:1;text-align:center;border-top:3px solid var(--tone);padding-top:4px;font-size:11px;color:var(--muted)}
+.distribution b{display:block;font-size:14px;color:var(--text)}
+.reading span:first-child{overflow-wrap:anywhere}
+#detail-observations details{margin-top:6px}
+#detail-observations summary{cursor:pointer;color:var(--cyan);padding:6px}
+#event-detail button,#replay-bar button{font:inherit;cursor:pointer;color:var(--cyan);
+  background:var(--bg3);border:1px solid var(--line2);border-radius:3px;padding:4px 8px}
+#event-detail button:disabled{color:#94a5bd;cursor:default}
+#event-detail button:not(:disabled):hover{background:var(--bg4);border-color:var(--cyan)}
+#detail-observations h3{font-size:12px;margin:14px 0 4px}
+.reading{border-top:1px solid var(--line);padding:5px 0;font-size:12px}
+.reading span:last-child{white-space:nowrap}
+#replay-bar{position:absolute;z-index:1002;top:8px;left:50%;transform:translateX(-50%);
+  max-width:calc(100% - 18px);width:max-content;padding:5px 8px;border:1px solid var(--cyan);
+  border-radius:3px;background:var(--bg2);color:var(--cyan);font-size:11px}
 .map-ovl{position:absolute;top:8px;left:50%;transform:translateX(-50%);
   background:rgba(8,10,18,.9);border:1px solid var(--line2);
   padding:4px 14px;border-radius:14px;font-size:10px;
@@ -133,22 +188,105 @@ canvas.seis{display:block;width:100%;height:100%}
 
 /* leaflet */
 .leaflet-container{background:#04060e}
-.leaflet-popup-content-wrapper{background:var(--bg2);border:1px solid var(--line2);
-  border-radius:3px;color:var(--text);font-family:'Courier New',monospace}
-.leaflet-popup-content{font-size:11px;line-height:1.9;margin:8px 12px}
-.leaflet-popup-tip{background:var(--bg2)}
+.leaflet-tooltip.source-tag{font:600 12px system-ui;color:var(--text);background:var(--bg2);border:1px solid var(--line2);padding:4px 7px}
+.leaflet-tooltip.source-tag:before{display:none}
 .leaflet-control-zoom a{background:var(--bg2)!important;color:var(--cyan)!important;
   border-color:var(--line)!important}
 .leaflet-control-zoom a:hover{background:var(--bg3)!important}
-.leaflet-control-attribution{background:rgba(8,10,18,.7)!important;
-  color:var(--dim)!important;font-size:9px}
-.leaflet-control-attribution a{color:var(--dim)!important}
+.leaflet-control-attribution{background:rgba(8,10,18,.92)!important;
+  color:var(--muted)!important;font-size:10px}
+.leaflet-control-attribution a{color:var(--text)!important}
 .leaflet-attribution-flag{display:none}
 
 /* footer */
-#ftr{height:26px;display:flex;align-items:center;justify-content:space-between;
-  padding:0 12px;background:var(--bg2);border-top:1px solid var(--line);
-  font-size:9px;color:var(--dim);flex-shrink:0}
+#ftr{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;
+  padding:5px 12px;background:var(--bg2);border-top:1px solid var(--line);
+  font-size:11px;color:var(--muted);flex-shrink:0}
+@media(max-width:930px){#legend{display:none}}
+@media(max-width:760px){
+  #hdr{display:grid;grid-template-columns:1fr auto auto;min-height:44px;padding:7px 10px;gap:5px 8px}
+  .hbar{display:contents}
+  .status-row{grid-column:1/-1;grid-row:2;display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px}
+  .hbar,.source-state{font-size:11px}
+  #main{flex:1;min-height:0;height:auto;flex-direction:column-reverse}
+  #left{height:36%;min-height:108px;width:100%;flex-direction:row;border-top:1px solid var(--line)}
+  .panel{min-width:0}
+  body:not(.example) #left{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto minmax(0,1fr);height:40%}
+  #feed-controls,#all-p{grid-column:1/-1}
+  #feed-controls{padding:4px 7px}
+  #jp-p{border-right:1px solid var(--line)}
+  .ptitle{letter-spacing:0;font-size:12px}
+  .phead{padding:5px 7px;gap:4px}
+  .activity{margin:5px 7px;height:16px;gap:2px}
+  #cn-scope{max-width:110px;padding:4px}
+  .source-via,.map-ovl,#header-totals{display:none}
+  #ftr{justify-content:flex-start;gap:3px 12px;padding:4px 8px}
+  #event-detail{bottom:25px;left:6px;width:calc(100% - 12px);max-height:calc(100% - 66px)}
+  #event-detail button,#replay-bar button{min-height:34px}
+  .eq-item{padding:7px;grid-template-columns:58px 1fr;gap:4px}
+}
+@media(max-width:520px){
+  .eq-item{display:block}
+  .mag-col{flex-direction:row;gap:6px;justify-content:flex-start;margin-bottom:3px}
+  .mag-n{font-size:16px}
+  .int-badge{margin:0}
+  .eq-meta{gap:2px 5px}
+  .eq-loc{font-size:12px}
+  .phead{min-height:40px}
+  #cn-scope{font-size:11px;max-width:76px}
+  #ab{gap:4px;padding:6px;font-size:12px}
+  #total-s{display:none}
+}
+@media(max-height:540px){
+  #main{flex-direction:row}
+  #left{height:100%;width:35%;flex-direction:column}
+  body:not(.example) #left{display:flex;height:100%;min-width:min(250px,50%)}
+  #feed-controls{padding:3px;flex-wrap:wrap}
+  #feed-controls button{padding:4px}
+  .activity,.map-ovl,.source-via{display:none}
+  .phead{min-height:30px;padding:2px 6px}
+  #hdr{padding:4px 8px}
+  #event-detail{max-height:calc(100% - 56px);bottom:22px}
+}
+/* The sample keeps its report and map side by side so neither covers the other. */
+body.example #main{display:grid;grid-template-columns:min(380px,45%) 1fr;grid-template-rows:auto minmax(0,1fr)}
+body.example #map-wrap{grid-column:2;grid-row:1/3;min-height:0}
+body.example #left{width:100%;height:auto;min-height:0;flex-direction:row;grid-column:1;grid-row:1}
+body.example .panel{min-width:0}
+body.example .phead{padding:4px 8px;min-height:30px}
+body.example .ptitle{font-size:12px}
+body.example .source-via,body.example .pbadge,body.example #close-detail{display:none}
+body.example .eq-item{display:block;padding:6px 8px;margin:0}
+body.example .mag-col{flex-direction:row;justify-content:flex-start;gap:6px;margin-bottom:3px}
+body.example .mag-n{font-size:16px}
+body.example .eq-meta{font-size:11px;gap:2px 6px}
+body.example #event-detail{grid-column:1;grid-row:2;position:static;width:auto;max-height:none;min-height:0;
+  box-shadow:none;border-radius:0;border-width:1px 1px 0 0}
+@media(max-width:760px) and (min-height:541px){
+  body.example #main{grid-template-columns:100%;grid-template-rows:30% auto minmax(0,1fr)}
+  body.example #map-wrap{grid-column:1;grid-row:1}
+  body.example #left{grid-column:1;grid-row:2}
+  body.example #event-detail{grid-row:3}
+  body.example .phead{min-height:24px;padding:2px 7px}
+  body.example .eq-meta{display:none}
+  body.example .eq-loc{margin:0}
+}
+@media(max-width:760px) and (max-height:540px){
+  body.example #main{grid-template-columns:50% 1fr}
+  body.example .eq-meta,body.example .int-badge{display:none}
+}
+@media(max-width:1150px){
+  body:not(.example) #map-wrap:has(#replay-bar:not([hidden])) #event-detail{display:none}
+}
+@media(max-width:480px){
+  body.example #hdr{padding:4px 10px}
+  body.example #ftr{font-size:10px}
+  body.example #total-s,body.example #cn-source-status{display:none}
+  #replay-bar{font-size:10px;max-width:calc(100% - 56px);left:6px;transform:none}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
 </style>
 </head>
 <body>
@@ -156,53 +294,95 @@ canvas.seis{display:block;width:100%;height:100%}
 <div id="prog"></div>
 
 <div id="ab">
-  <span>⚠ 地震速報</span>
+  <span>地震报告</span>
   <span class="ab-mag" id="ab-mag">M0.0</span>
   <span id="ab-int" class="ab-int"></span>
   <span id="ab-loc"></span>
-  <span style="cursor:pointer;font-size:10px;opacity:.65;margin-left:8px"
-        onclick="closeAB()">[閉じる ✕]</span>
+  <button type="button" style="background:transparent;color:inherit;border:0;padding:6px"
+        onclick="closeAB()" aria-label="关闭报告">✕</button>
 </div>
 
 <div id="hdr">
-  <div class="sys-title"><em>●</em> SEISMIC REALTIME MONITOR</div>
+  <div class="sys-title"><em>EQ</em><span id="page-mode">地震监看</span><a id="mode-link" href="?example=hokkaido">历史示例</a></div>
   <div class="hbar">
-    <span style="display:flex;align-items:center;gap:5px">
-      <div class="dot live" id="ldot"></div>
-      <span id="stxt">INIT</span>
-    </span>
-    <span class="ws-tag off" id="ws-tag">WS ○</span>
-    <span>CN刷新 <span class="hv" id="cd">--</span>s</span>
-    <span>更新 <span class="hv" id="upd">--</span></span>
-    <span>JP <span class="hv" id="jpn">0</span> CN <span class="hv" id="cnn">0</span></span>
-    <button id="followbtn" onclick="toggleFollow()">⌖ 跟随</button>
-    <button id="sbtn" onclick="toggleSound()">♪ 音效</button>
+    <div class="status-row">
+    <span class="source-state" id="jp-status">JP · 推送连接中</span>
+    <span class="source-state" id="cn-status">CN · 等待刷新</span>
+    <span>CN 刷新 <span class="hv" id="cd">—</span></span>
+    </div>
+    <span id="header-totals">JMA <span class="hv" id="jpn">0</span> CENC <span class="hv" id="cnn">0</span></span>
+    <button id="followbtn" aria-pressed="true" onclick="toggleFollow()">⌖ 跟随</button>
+    <button id="sbtn" aria-pressed="true" onclick="toggleSound()">♪ 音效</button>
   </div>
 </div>
 
 <div id="main">
   <div id="left">
+    <div id="feed-controls">
+      <button id="by-source" type="button" aria-pressed="true">按来源</button>
+      <button id="by-time" type="button" aria-pressed="false">按时间</button>
+      <label>CENC
+        <select id="cn-scope" aria-label="CENC 显示和提醒范围" title="区域范围为北纬 15°–55°、东经 70°–140°。切换同时改变新报告的提醒范围。">
+          <option value="region">东亚区域</option>
+          <option value="all">全部目录</option>
+        </select>
+      </label>
+    </div>
+    <div class="panel" id="all-p" hidden>
+      <div class="activity" id="activity-all" role="img" aria-label="最近 24 小时每小时记录数"></div>
+      <div class="eq-list" id="all-list"></div>
+    </div>
     <div class="panel" id="jp-p">
       <div class="phead">
-        <span class="ptitle">▶ 日本 / JAPAN <span style="color:var(--dim);font-size:8px">JMA LIVE</span></span>
+        <span class="ptitle">JMA · 日本气象厅</span>
         <span class="pbadge" id="jp-cnt">0</span>
+        <span class="source-via">P2P地震情報</span>
       </div>
-      <div class="seis-w"><div class="seis-lbl">SEISMOGRAPH</div><canvas class="seis" id="seis-jp"></canvas></div>
-      <div class="eq-list" id="jp-list"><div class="ph">接続中...<br>waiting for WS</div></div>
+      <div class="activity" id="activity-jp" role="img" aria-label="最近 24 小时每小时记录数"></div>
+      <div class="eq-list" id="jp-list"><div class="ph">正在读取日本地震报告…</div></div>
     </div>
     <div class="panel" id="cn-p">
       <div class="phead">
-        <span class="ptitle">▶ 中国 / CHINA <span style="color:var(--dim);font-size:8px">CENC 30s</span></span>
+        <span class="ptitle">CENC</span>
         <span class="pbadge" id="cn-cnt">0</span>
+        <span class="source-via">Wolfx</span>
       </div>
-      <div class="seis-w"><div class="seis-lbl">SEISMOGRAPH</div><canvas class="seis" id="seis-cn"></canvas></div>
+      <div class="activity" id="activity-cn" role="img" aria-label="最近 24 小时每小时记录数"></div>
       <div class="eq-list" id="cn-list"><div class="ph">连接中...</div></div>
     </div>
   </div>
 
   <div id="map-wrap">
-    <div class="map-ovl">亚太区域 · 24h · M1.0+</div>
     <div id="map"></div>
+    <button type="button" id="overview" hidden title="查看所有已显示震点" aria-label="查看所有已显示震点">全览</button>
+    <div id="map-unavailable" hidden>地图未载入，可从列表查看报告</div>
+    <div class="map-ovl" id="map-caption">最近 24 小时 · P/S 波圈为估算</div>
+    <div id="replay-bar" hidden><span id="replay-label"></span> <button id="stop-replay" type="button">停止</button></div>
+    <aside id="event-detail" aria-labelledby="detail-title" hidden>
+      <div class="detail-head">
+        <h2 id="detail-title"></h2>
+        <button id="close-detail" type="button" aria-label="关闭事件详情">✕</button>
+      </div>
+      <p id="detail-summary"></p>
+      <div id="timeline" hidden>
+        <div class="report-row"><span id="report-type"></span><span id="report-step"></span></div>
+        <div id="report-change" aria-live="polite"></div>
+        <input id="report-slider" type="range" min="1" step="1" aria-label="按发布时间查看历次报告">
+        <div class="report-row">
+          <button id="prev-report" type="button">← 上一报</button>
+          <button id="last-report" type="button">回到最新</button>
+          <button id="next-report" type="button">下一报 →</button>
+        </div>
+      </div>
+      <p id="detail-times"></p>
+      <button id="start-replay" type="button">回放 P/S 波 · 估算</button>
+      <section id="comparison" hidden>
+        <h3>其他来源 · 可能相关</h3>
+        <p id="comparison-note">相差不超过 90 秒、150 km，未合并</p>
+        <div id="candidates"></div>
+      </section>
+      <div id="detail-observations"></div>
+    </aside>
     <div id="legend">
       <div class="lg-t">MAGNITUDE</div>
       <div class="lg-r"><div class="lg-c" style="width:5px;height:5px;border-color:var(--c0);background:rgba(61,80,102,.4)"></div>&lt; 2.0</div>
@@ -216,39 +396,45 @@ canvas.seis{display:block;width:100%;height:100%}
 </div>
 
 <div id="ftr">
-  <span id="cn-source-status">JP: P2P地震情報 WebSocket (JMA) &nbsp;·&nbsp; CN: CENC via wolfx.jp · 等待数据</span>
-  <span id="total-s">TOTAL 0 EVENTS</span>
-  <span>DATA FOR REFERENCE ONLY · 仅供参考</span>
+  <span id="jp-history-status">JMA · 等待同步</span>
+  <span id="cn-source-status">CENC · 等待 Wolfx 数据</span>
+  <span id="total-s">显示 0 条记录</span>
+  <span>仅供参考 · 非预警</span>
 </div>
 
 <script>
 /* ══════════════════════════════════════
    CONSTANTS & STATE
 ══════════════════════════════════════ */
-const CN_REFRESH = 30;
-const CN_REGION  = { minlat:15, maxlat:55, minlon:70, maxlon:140 };
-const P_SPD = 6.0;   // P-wave km/s
-const S_SPD = 3.5;   // S-wave km/s
+const CN_REFRESH = 30_000;
+const DAY = 86_400_000;
+const REQUEST_TIMEOUT = 15_000;
+const WAKE_GAP = 15_000;
+const P_SPD = 6.0;   // km/s
+const S_SPD = 3.5;
 const WAVE_MAX_KM = 2200;
+const REPLAY_SPEED = 10;
 
+const byId = id => document.getElementById(id);
+const exampleMode = window.location?.search === '?example=hokkaido';
+const events = { jp:new Map(), cn:new Map() };
+const markers = { jp:new Map(), cn:new Map() };
+const jpReports = new Map();  // One upstream ID per bulletin, including partial reports.
+// Alert history follows bulletin IDs even when the displayed event ID changes.
+const jpNotices = new Map(), cnVersions = new Map();
+let jpAliases = new Map();    // Bulletin ID -> displayed event ID.
+let selected = null;
 let map;
-let markersJP = {}, markersCN = {};
-let knownJP = new Map();  // id -> item
-let knownCN = new Set();
-let firstCN  = true;
-let soundOn  = true, audioCtx = null;
-let cnCd = CN_REFRESH;
-let userPanning = false;      // suppress auto-zoom while user is interacting
-let cnSignature = '';
+const initialCatalogs = new Set(['jp', 'cn']);
+let soundOn = true, audioCtx = null;
+let userPanning = false;
 let lastAutoZoom = 0;
 let autoFollow = true;
-
-/* seismograph */
-const seisData = { jp: new Array(300).fill(0), cn: new Array(300).fill(0) };
-
-/* wave animation */
-let activeWaves = [];  // { ts, lat, lon, depth, pCircle, sCircle, intCircles }
-
+let showAllCN = false;
+let chronological = false;
+const activeWaves = new Set();
+let replayWave = null;
+let waveFrame = null;
 /* ══════════════════════════════════════
    JMA INTENSITY SCALE HELPERS
 ══════════════════════════════════════ */
@@ -258,84 +444,36 @@ const INT_META = {
   30: { label:'震度3', color:'#40cc80', bg:'#0a2818' },
   40: { label:'震度4', color:'#e8d000', bg:'#2a2400' },
   45: { label:'震度5弱', color:'#ff9900', bg:'#2a1800' },
+  46: { label:'震度5弱以上（推定）', color:'#ffb955', bg:'#2a1800' },
   50: { label:'震度5強', color:'#ff6600', bg:'#2a1000' },
   55: { label:'震度6弱', color:'#ee2200', bg:'#280600' },
   60: { label:'震度6強', color:'#cc0000', bg:'#220000' },
   70: { label:'震度7',   color:'#cc00cc', bg:'#1a001a' },
 };
-function intMeta(s) {
-  const keys = [70,60,55,50,45,40,30,20,10];
-  for (const k of keys) if (s >= k) return INT_META[k];
-  return null;
-}
-function intLabel(s) { return intMeta(s)?.label ?? ''; }
-function intColor(s) { return intMeta(s)?.color ?? '#555'; }
-
+function intMeta(scale) { return Number.isInteger(scale) ? INT_META[scale] ?? null : null; }
+function intLabel(scale) { return intMeta(scale)?.label ?? ''; }
+function intColor(scale) { return intMeta(scale)?.color ?? '#888'; }
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 }
 
-/* Estimate intensity zone radii (km) for map circles */
-function intensityZones(mag, depth) {
-  const d = Math.max(depth || 10, 5);
-  const zones = [];
-  // Rough attenuation: R_surface where intensity ≥ threshold
-  // Formula: log10(R_hypo) ≈ 0.5*M - 0.5*I - 1.7  (very simplified)
-  const levels = [
-    { scale:40, I:4 },
-    { scale:30, I:3 },
-    { scale:20, I:2 },
-    { scale:10, I:1 },
-  ];
-  for (const lv of levels) {
-    const logR = 0.5*mag - 0.5*lv.I - 1.7;
-    const Rhypo = Math.pow(10, logR) * 100;  // km, scaled to reasonable range
-    const Rsurface = Math.sqrt(Math.max(0, Rhypo*Rhypo - d*d));
-    if (Rsurface > 2 && Rsurface < 2000) {
-      zones.push({ scale: lv.scale, radiusKm: Rsurface });
-    }
+// Rolling hourly counts from the visible catalog, oldest to newest.
+function drawActivity(region, items) {
+  const bins = Array(24).fill(0), now = Date.now();
+  for (const item of items) {
+    const hours = Math.floor((now - item.ts) / 3600000);
+    if (hours >= 0 && hours < bins.length) bins[23-hours]++;
   }
-  return zones;
+  const peak = Math.max(1, ...bins);
+  const el = byId('activity-' + region);
+  el.ariaLabel = '近 24 小时每小时记录数，从早到晚：' + bins.join('、');
+  el.innerHTML = bins.map((n,i) => {
+    const period = i === 23 ? '最近 1 小时' : (24-i) + ' 至 ' + (23-i) + ' 小时前';
+    return `<span title="${period} · ${n} 条"><i class="${n ? 'populated' : ''}" style="height:${n/peak*100}%"></i></span>`;
+  }).join('');
 }
 
-/* ══════════════════════════════════════
-   SEISMOGRAPH
-══════════════════════════════════════ */
-function drawSeis(id, data, color) {
-  const c = document.getElementById(id); if (!c) return;
-  const dpr = window.devicePixelRatio || 1;
-  c.width  = c.offsetWidth  * dpr;
-  c.height = c.offsetHeight * dpr;
-  const ctx = c.getContext('2d'), W = c.width, H = c.height, mid = H * .55;
-  ctx.clearRect(0,0,W,H);
-  ctx.strokeStyle = 'rgba(30,45,74,.5)'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(0,mid); ctx.lineTo(W,mid); ctx.stroke();
-  ctx.strokeStyle = color; ctx.lineWidth = 1.5*dpr; ctx.lineJoin = 'round';
-  ctx.beginPath();
-  const step = W / data.length;
-  data.forEach((v,i) => {
-    const x = i*step, y = mid - v*(H*.42);
-    i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
-  });
-  ctx.stroke();
-}
-function pushSeis(key, spike) {
-  const d = seisData[key]; d.shift(); d.push(spike);
-  for (let i = d.length-2; i >= 0; i--) d[i] *= .955;
-}
-function tickSeis() {
-  pushSeis('jp', 0); pushSeis('cn', 0);
-  drawSeis('seis-jp', seisData.jp, 'rgba(244,63,94,.85)');
-  drawSeis('seis-cn', seisData.cn, 'rgba(251,191,36,.85)');
-  requestAnimationFrame(tickSeis);
-}
-
-/* ══════════════════════════════════════
-   AUDIO  — EEW-style approximation
-   Kotoho7 uses JMA/NHK alert tones:
-   ascending 3-note + sustained warning.
-   We approximate with Web Audio.
-══════════════════════════════════════ */
+/* Audio feedback for incoming reports */
 function getAC() {
   if (!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)();
   return audioCtx;
@@ -382,88 +520,174 @@ function playEEW(intScale, mag) {
 /* ══════════════════════════════════════
    MAP
 ══════════════════════════════════════ */
+function loadMapScript(url) {
+  return new Promise((resolve, reject) => {
+    const tag = document.createElement('script');
+    tag.onload = resolve;
+    tag.onerror = reject;
+    tag.src = url;
+    document.head.append(tag);
+  });
+}
+
+// Basemap dependencies load separately so neither a slow CDN nor a browser
+// without WebGL can block catalog requests, markers or the details panel.
+async function loadBasemap() {
+  const status = byId('map-unavailable');
+  status.hidden = false;
+  status.textContent = '正在加载底图…';
+  let layer, timeout;
+  try {
+    if (!window.WebGL2RenderingContext) throw new Error('WebGL 2 unavailable');
+    await Promise.race([
+      (async () => {
+        await loadMapScript('https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.js');
+        await loadMapScript('https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js');
+      })(),
+      new Promise((_,reject) => { timeout = setTimeout(reject, REQUEST_TIMEOUT); })
+    ]);
+    clearTimeout(timeout);
+    layer = L.maplibreGL({
+      style:'https://tiles.openfreemap.org/styles/dark', interactive:false,
+      attributionControl:{customAttribution:'<a href="https://openfreemap.org/">OpenFreeMap</a> · © <a href="https://openmaptiles.org/">OpenMapTiles</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}
+    });
+    layer.addTo(map);
+    const gl = layer.getMaplibreMap();
+    gl.on('style.load', () => {
+      if (gl.getLayer('background')) gl.setPaintProperty('background','background-color','#203042');
+      if (gl.getLayer('water')) gl.setPaintProperty('water','fill-color','#0a1728');
+      for (const {id,type,'source-layer':source} of gl.getStyle().layers) {
+        if (type !== 'symbol' || source !== 'place') continue;
+        gl.setLayoutProperty(id, 'text-field', ['coalesce', ['get','name:zh'], ['get','name'], ['get','name:latin']]);
+        gl.setPaintProperty(id, 'text-color', '#a9bdd1');
+        gl.setPaintProperty(id, 'text-halo-color', '#0b1829');
+      }
+    });
+    await new Promise((resolve,reject) => {
+      timeout = setTimeout(reject, REQUEST_TIMEOUT);
+      gl.once('load', resolve);
+      gl.once('error', e => { if (!gl.isStyleLoaded() && !e.tile) reject(e.error); });
+    });
+    clearTimeout(timeout);
+    status.hidden = true;
+  } catch {
+    clearTimeout(timeout);
+    if (layer && map.hasLayer(layer)) {
+      try { layer.remove(); } catch { /* WebGL initialization did not finish. */ }
+    }
+    status.textContent = '正在加载简版底图…';
+    try {
+      const [data] = await Promise.all([
+        fetchJSON('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-50m.json'),
+        loadMapScript('https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js')
+      ]);
+      L.geoJSON(topojson.feature(data, data.objects.countries), {
+        pane:'tilePane', interactive:false, style:{color:'#4d6884',weight:.7,fillColor:'#203042',fillOpacity:1},
+        attribution:'简版底图 · <a href="https://www.naturalearthdata.com/">Natural Earth</a>'
+      }).addTo(map);
+      status.hidden = true;
+    } catch {
+      status.textContent = '底图不可用 · 仍可查看震点和列表';
+    }
+  }
+}
+
+function overview() {
+  if (!map?.fitBounds) return;
+  const points = [...visibleItems('jp'),...visibleItems('cn')].filter(hasCoordinates).map(r => [r.lat,r.lon]);
+  if (points.length) map.fitBounds(points, {animate:false, maxZoom:5, padding:[36,36]});
+  else map.setView([36,125],window.innerWidth < 760 ? 3 : 4);
+}
+
 function initMap() {
-  map = L.map('map', { center:[36,128], zoom:5, zoomControl:true, attributionControl:true });
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-    attribution:'&copy; <a href="https://carto.com">CartoDB</a>',
-    subdomains:'abcd', maxZoom:19
-  }).addTo(map);
-  // track user interaction to pause auto-zoom
-  map.on('mousedown touchstart', () => { userPanning = true; });
-  map.on('moveend', () => { setTimeout(() => { userPanning = false; }, 3000); });
+  map = L.map('map', { center:[36,125], zoom:4, minZoom:1, maxZoom:17, zoomControl:false, attributionControl:true });
+  const reset = byId('overview');
+  reset.hidden = false;
+  reset.addEventListener('click', () => { closeDetail(); overview(); });
+  for (const event of ['pointerdown','wheel','keydown']) {
+    byId('map').addEventListener(event, () => initialCatalogs.clear(), {once:true,passive:true});
+  }
+  L.control?.zoom({position:'topright'}).addTo(map);
+  if (document.createElement) loadBasemap();
+  if (window.ResizeObserver) new ResizeObserver(() => map.invalidateSize()).observe(byId('map'));
+  let followTimer;
+  map.on('movestart', () => { clearTimeout(followTimer); userPanning = true; });
+  map.on('moveend', () => {
+    clearTimeout(followTimer);
+    followTimer = setTimeout(() => { userPanning = false; }, 3000);
+  });
 }
 
 /* ══════════════════════════════════════
    WAVE ANIMATION
 ══════════════════════════════════════ */
-function launchWaves(lat, lon, depth, mag, originTs, intScale) {
-  if (!lat || !lon) return;
-  const dep = Math.max(depth || 10, 5);
+function hasCoordinates(item) {
+  return Number.isFinite(item.lat) && Math.abs(item.lat) <= 90 &&
+    Number.isFinite(item.lon) && Math.abs(item.lon) <= 180;
+}
 
-  const pCircle = L.circle([lat,lon], {
-    radius:1, color:'#6699ff', fillColor:'transparent',
-    weight:2, dashArray:'6,5', opacity:.9
-  }).addTo(map);
+function canDrawWaves(item) {
+  return map && hasCoordinates(item) && item.depth !== null;
+}
 
-  const sCircle = L.circle([lat,lon], {
-    radius:1, color:'#ff5533', fillColor:'rgba(255,85,51,.04)',
-    weight:2.5, opacity:.8
-  }).addTo(map);
+function launchWaves(item, replay = false) {
+  if (!canDrawWaves(item)) return;
+  const ts = replay ? Date.now() : item.ts;
+  const duration = Math.hypot(WAVE_MAX_KM, item.depth) / S_SPD * 1000;
+  if (Date.now() - ts >= duration) return;
+  const center = [item.lat, item.lon];
+  const group = L.layerGroup().addTo(map);
+  const pCircle = L.circle(center, {
+    radius:0, color:'#6699ff', fill:false, weight:2, dashArray:'6,5', interactive:false
+  }).addTo(group);
+  const sCircle = L.circle(center, {
+    radius:0, color:'#ff5533', weight:2.5, fillOpacity:.05, interactive:false
+  }).addTo(group);
 
-  // Intensity zone rings (static, show immediately)
-  const intCircles = [];
-  if (mag >= 3) {
-    intensityZones(mag, dep).forEach(z => {
-      const c = L.circle([lat,lon], {
-        radius: z.radiusKm * 1000,
-        color: intColor(z.scale), fillColor: intColor(z.scale),
-        weight: 1, opacity: .35, fillOpacity: .06,
-        dashArray: '3,6'
-      }).addTo(map);
-      intCircles.push(c);
-    });
+  const wave = {ts, depth:item.depth, speed:replay ? REPLAY_SPEED : 1, pCircle, sCircle, group};
+  activeWaves.add(wave);
+  if (waveFrame === null) waveFrame = requestAnimationFrame(updateWaves);
+  if (replay) {
+    replayWave = wave;
+    byId('replay-label').textContent = `${item.place} · P/S 波估算回放 ${REPLAY_SPEED}×`;
+    byId('replay-bar').hidden = false;
   }
+}
 
-  activeWaves.push({ ts: originTs, lat, lon, depth: dep, pCircle, sCircle, intCircles });
+function removeWave(wave) {
+  if (!wave) return;
+  map.removeLayer(wave.group);
+  activeWaves.delete(wave);
+  if (wave === replayWave) {
+    replayWave = null;
+    byId('replay-bar').hidden = true;
+  }
 }
 
 function updateWaves() {
   const now = Date.now();
-  const toRemove = [];
-  activeWaves.forEach((w, idx) => {
-    const elapsed = (now - w.ts) / 1000;
-    const pDist = elapsed * P_SPD;
-    const sDist = elapsed * S_SPD;
-    const dep   = w.depth;
-
-    const pSurf = Math.sqrt(Math.max(0, pDist*pDist - dep*dep));
-    const sSurf = Math.sqrt(Math.max(0, sDist*sDist - dep*dep));
-
-    if (pSurf > 0) w.pCircle.setRadius(pSurf * 1000);
-    if (sSurf > 0) w.sCircle.setRadius(sSurf * 1000);
-
-    const pFade = Math.max(0, 1 - pSurf / WAVE_MAX_KM);
-    const sFade = Math.max(0, 1 - sSurf / WAVE_MAX_KM);
-    w.pCircle.setStyle({ opacity: pFade * .9 });
-    w.sCircle.setStyle({ opacity: sFade * .75, fillOpacity: sFade * .05 });
-
-    if (pSurf >= WAVE_MAX_KM) toRemove.push(idx);
-  });
-  toRemove.reverse().forEach(i => {
-    const w = activeWaves.splice(i, 1)[0];
-    map.removeLayer(w.pCircle);
-    map.removeLayer(w.sCircle);
-    w.intCircles.forEach(c => map.removeLayer(c));
-  });
-  requestAnimationFrame(updateWaves);
+  for (const wave of activeWaves) {
+    const elapsed = Math.max(0, (now - wave.ts) / 1000) * wave.speed;
+    const surfaceRadius = speed => Math.sqrt(Math.max(0, (elapsed * speed) ** 2 - wave.depth ** 2));
+    const p = surfaceRadius(P_SPD), s = surfaceRadius(S_SPD);
+    if (s >= WAVE_MAX_KM) {
+      removeWave(wave);
+      continue;
+    }
+    wave.pCircle.setRadius(Math.min(p, WAVE_MAX_KM) * 1000);
+    wave.sCircle.setRadius(s * 1000);
+    wave.pCircle.setStyle({opacity:p > 0 ? .9 * Math.max(0, 1 - p/WAVE_MAX_KM) : 0});
+    const fade = s > 0 ? 1 - s/WAVE_MAX_KM : 0;
+    wave.sCircle.setStyle({opacity:.75 * fade, fillOpacity:.05 * fade});
+  }
+  waveFrame = activeWaves.size ? requestAnimationFrame(updateWaves) : null;
 }
-
 /* ══════════════════════════════════════
    ALERT BANNER
 ══════════════════════════════════════ */
 let abTimer = null;
-function showAlert(mag, intScale, loc, isJP) {
-  document.getElementById('ab-mag').textContent = `M${mag.toFixed(1)}`;
+function showAlert(mag, intScale, loc) {
+  byId('ab-mag').textContent = magnitudeText(mag);
   const im = intMeta(intScale);
   const intEl = document.getElementById('ab-int');
   if (im) {
@@ -473,6 +697,7 @@ function showAlert(mag, intScale, loc, isJP) {
     intEl.style.border = `1px solid ${im.color}`;
   } else {
     intEl.textContent = '';
+    intEl.removeAttribute('style');
   }
   document.getElementById('ab-loc').textContent = loc;
   document.getElementById('ab').classList.add('on');
@@ -497,43 +722,48 @@ function magR(m) {
   if (m>=7) return 22; if (m>=5) return 16; if (m>=4) return 12;
   if (m>=3) return 8;  if (m>=2) return 6;  return 4;
 }
-function magLbl(m) {
-  if (m>=7) return '巨震'; if (m>=5) return '強震'; if (m>=4) return '中強';
-  if (m>=3) return '中震'; if (m>=2) return '弱震'; return '微震';
-}
 
 /* ══════════════════════════════════════
    TIME
 ══════════════════════════════════════ */
-const p2t = s => new Date(s.replace(/\//g,'-').replace(' ','T')+'+09:00').getTime();
+function sourceTime(value, zone) {
+  if (typeof value !== 'string' || !value) return NaN;
+  const time = value.trim().replace(/\//g, '-').replace(' ', 'T');
+  return Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/i.test(time) ? time : time + zone);
+}
+function finiteNumber(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  return Number.isFinite(Number(value)) ? Number(value) : null;
+}
+function numberOrNull(value) {
+  const n = finiteNumber(value);
+  return n !== null && n >= 0 ? n : null;
+}
+function magnitudeText(mag) { return mag === null ? '震级待报' : `M${mag.toFixed(1)}`; }
+function depthText(depth) { return depth === null ? '深度待报' : `深度 ${depth} km`; }
 const fmt = ts => {
   const d=new Date(ts), p=n=>String(n).padStart(2,'0');
   return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 };
 function ago(ts) {
-  const s = Math.floor((Date.now()-ts)/1000);
+  const s = Math.max(0, Math.floor((Date.now()-ts)/1000));
   if (s<60)   return `${s}秒前`;
   if (s<3600) return `${Math.floor(s/60)}分钟前`;
   if (s<86400)return `${Math.floor(s/3600)}小时前`;
   return `${Math.floor(s/86400)}天前`;
 }
-let agoTimer = null;
-function scheduleAgoRefresh() {
-  clearInterval(agoTimer);
-  agoTimer = setInterval(() => {
-    document.querySelectorAll('[data-ts]').forEach(el => {
-      el.textContent = ago(parseInt(el.dataset.ts));
-    });
-  }, 20000);
+function refreshAges() {
+  document.querySelectorAll('[data-ts]').forEach(el => { el.textContent = ago(Number(el.dataset.ts)); });
 }
-
 /* ══════════════════════════════════════
    AUTO-ZOOM
 ══════════════════════════════════════ */
-function autoZoom(lat, lon, mag) {
-  if (!autoFollow || userPanning || !lat || !lon) return;
+function autoZoom(item) {
+  if (!map || !autoFollow || userPanning || selected || replayWave || !hasCoordinates(item)) return;
+  const {lat, lon, mag} = item;
   if (Date.now() - lastAutoZoom < 10000) return;
   lastAutoZoom = Date.now();
+  initialCatalogs.clear();
   const z = mag>=6 ? 5 : mag>=5 ? 6 : mag>=4 ? 7 : mag>=3 ? 7 : 8;
   map.flyTo([lat, lon], z, { animate:true, duration:1.2 });
 }
@@ -541,269 +771,679 @@ function autoZoom(lat, lon, mag) {
 /* ══════════════════════════════════════
    RENDER HELPERS
 ══════════════════════════════════════ */
-function addMarker(item, store) {
-  // P2P API returns -200/-200 when coordinates are unknown
-  if (!item.lat || !item.lon || item.lat < -90 || item.lat > 90 || item.lon < -180 || item.lon > 180) return;
-  const col = magCol(item.mag), r = magR(item.mag);
-  const im  = intMeta(item.intScale||0);
-  const m = L.circleMarker([item.lat, item.lon], {
-    radius:r, fillColor:col, color:col,
-    weight:1.5, opacity:.9, fillOpacity:.38
-  }).addTo(map);
-  m.bindPopup(
-    `<b style="color:${col}">M${item.mag.toFixed(1)}</b>`+
-    (im ? ` <span style="color:${im.color}">${im.label}</span>` : '')+
-    `<br>${esc(item.place)}<br>深度 ${(item.depth||0).toFixed(0)} km<br>`+
-    `<span style="color:var(--muted)">经度 ${item.lon.toFixed(3)}° &nbsp;纬度 ${item.lat.toFixed(3)}°</span><br>`+
-    `<span style="color:var(--dim)">震度圈为估算范围</span><br>`+
-    `<span style="color:var(--muted)">${fmt(item.ts)}</span>`
-  );
-  store[item.id] = m;
-}
-function removeMarkers(store) {
-  Object.values(store).forEach(m => map.removeLayer(m));
-  Object.keys(store).forEach(k => delete store[k]);
+function eventFor(region, id) {
+  return events[region].get(region === 'jp' ? jpAliases.get(id) ?? id : id);
 }
 
+function inCNScope({lat,lon}) {
+  return showAllCN || (lat >= 15 && lat <= 55 && lon >= 70 && lon <= 140);
+}
+
+function visibleItems(region) {
+  const items = [...events[region].values()];
+  return region === 'cn' ? items.filter(inCNScope) : items;
+}
+
+function drawList(view, changedRegion, newIds = new Set()) {
+  const combined = view === 'all';
+  const items = combined ? [...visibleItems('jp'), ...visibleItems('cn')] : visibleItems(view);
+  items.sort((a, b) => b.ts - a.ts);
+  drawActivity(view, items);
+  const current = selected && eventFor(selected.region, selected.id);
+  const list = byId(`${view}-list`);
+  const activeRow = list.contains(document.activeElement) ? document.activeElement.dataset : null;
+  const rows = items.map(item => {
+    const region = item.src === 'JMA' ? 'jp' : 'cn';
+    const agency = combined ? `<span class="agency">${item.src}</span>` : '';
+    const match = combined && relatedReports(item).length ? '<span class="match">可对照</span>' : '';
+    const im = intMeta(item.intScale);
+    const badge = im ? `<span class="int-badge" style="background:${im.bg};color:${im.color}">${im.label}</span>` : '';
+    const mag = item.mag === null
+      ? '<span class="mag-pending">震级待报</span>'
+      : `<span class="mag-n">${magnitudeText(item.mag)}</span>`;
+    const count = item.bulletins?.length ?? cnVersions.get(item.id)?.length;
+    const extra = count > 1 ? `<span class="eq-src">${count} ${region === 'jp' ? '报' : '版'}</span>` : '';
+    const cls = region === changedRegion && newIds.has(item.id) ? ' new' : '';
+    return `<button type="button" class="eq-item ${magCls(item.mag)}${cls}" data-id="${esc(item.id)}" data-region="${region}"
+        aria-controls="event-detail" aria-pressed="${current === item}">
+      <span class="mag-col">${mag}${badge}</span>
+      <span class="info-col"><span class="eq-loc" title="${esc(item.place)}">${agency}${esc(item.place)}</span>
+        <span class="eq-meta"><span class="eq-ago" data-ts="${item.ts}">${exampleMode ? clockTime(item.ts) : ago(item.ts)}</span>
+        <span>${depthText(item.depth)}</span>${extra}${match}</span></span>
+    </button>`;
+  });
+  list.innerHTML = rows.join('') || (view !== 'jp' && events.cn.size
+    ? '<div class="ph">区域内暂无记录，可切换到全部目录</div>'
+    : '<div class="ph">近 24 小时暂无记录</div>');
+  if (activeRow) findRow(activeRow.region, activeRow.id)?.focus({preventScroll:true});
+  return items;
+}
+
+function switchView(combined) {
+  chronological = combined;
+  byId('by-source').ariaPressed = String(!combined);
+  byId('by-time').ariaPressed = String(combined);
+  for (const view of ['jp','cn','all']) {
+    const panel = byId(view + '-p');
+    panel.hidden = (view === 'all') !== combined;
+    if (!panel.hidden) drawList(view);
+  }
+}
+
+function renderCatalog(region, newIds = new Set()) {
+  const items = drawList(region, region, newIds);
+  if (chronological) drawList('all', region, newIds);
+  const current = selected?.region === region ? eventFor(region, selected.id) : null;
+  byId(`${region}-cnt`).textContent = items.length;
+  byId(region === 'jp' ? 'jpn' : 'cnn').textContent = items.length;
+  byId('total-s').textContent = `显示 ${events.jp.size + visibleItems('cn').length} 条记录 · 分来源计数`;
+
+  if (map) {
+    const store = markers[region];
+    for (const marker of store.values()) marker.remove();
+    store.clear();
+    for (const item of items.filter(hasCoordinates)) {
+      const color = item.mag === null ? intColor(item.intScale) : magCol(item.mag);
+      const marker = L.circleMarker([item.lat, item.lon], {
+        radius:magR(item.mag), color, fillColor:color, weight:1.5, opacity:.9, fillOpacity:.38
+      }).addTo(map);
+      if (exampleMode) marker.bindTooltip?.(`${item.src} · ${magnitudeText(item.mag)}`, {
+        permanent:true, direction:region === 'jp' ? 'top' : 'bottom',
+        offset:[0, region === 'jp' ? -19 : 19], className:'source-tag', opacity:1
+      });
+      marker.on('click', () => openDetail(region, item.id, false));
+      store.set(item.id, marker);
+    }
+    if (!exampleMode && initialCatalogs.delete(region) && !selected && !newIds.size) overview();
+  }
+  if (selected?.region === region) {
+    if (current && (region !== 'cn' || inCNScope(current))) renderDetail(current);
+    else closeDetail();
+  } else if (selected) {
+    renderComparison(selectedSnapshot());
+  }
+}
+
+function findRow(region, id) {
+  const item = eventFor(region, id);
+  const list = byId(chronological ? 'all-list' : `${region}-list`);
+  return item && list.querySelector(`[data-region="${region}"][data-id="${CSS.escape(item.id)}"]`);
+}
+
+// Nearby reports are evidence for comparison, never a cross-agency event ID.
+function distanceKm(a, b) {
+  const rad = Math.PI / 180;
+  const h = Math.sin((a.lat-b.lat)*rad/2)**2 +
+    Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin((a.lon-b.lon)*rad/2)**2;
+  return 12742 * Math.asin(Math.sqrt(Math.min(1, h)));
+}
+
+function relatedReports(item) {
+  if (!item || !hasCoordinates(item)) return [];
+  const others = events[item.src === 'JMA' ? 'cn' : 'jp'];
+  const matches = [];
+  for (const other of others.values()) {
+    const seconds = Math.abs(other.ts - item.ts) / 1000;
+    if (seconds > 90 || !hasCoordinates(other)) continue;
+    const km = distanceKm(item, other);
+    if (km <= 150) matches.push({other,seconds,km});
+  }
+  return matches.sort((a,b) => a.seconds - b.seconds || a.km - b.km);
+}
+
+function renderComparison(item) {
+  // Historical steps must not leak information from the current catalog.
+  const matches = selected?.reportId ? [] : relatedReports(item);
+  byId('comparison').hidden = !matches.length;
+  byId('candidates').innerHTML = matches.map(({other,seconds,km}) => {
+    const outside = other.src === 'CENC' && !inCNScope(other) ? ' · 区域外' : '';
+    return `<div class="candidate"><strong>${other.src} · ${esc(other.place)}${outside}</strong>
+${magnitudeText(other.mag)} · ${depthText(other.depth)} · ${other.lat}°, ${other.lon}°
+${fmt(other.ts)} · 相差 ${Math.round(seconds)} 秒 / 约 ${Math.round(km)} km</div>`;
+  }).join('');
+}
+
+const reportTitles = new Map([
+  ['ScalePrompt','震度速报'], ['Destination','震源信息'], ['ScaleAndDestination','震源与震度'],
+  ['DetailScale','各地震度'], ['Foreign','海外地震'], ['Other','其他报告']
+]);
+
+function jpPlace(item) {
+  if (item.place) return item.place;
+  const areas = [...new Set(item.points.map(p => p.isArea ? p.addr : p.pref).filter(Boolean))];
+  return areas.slice(0, 2).join('、') || '震源待报';
+}
+
+function reportSeries(item) {
+  if (item.src === 'CENC') return cnVersions.get(item.id) || [];
+  return item.bulletins.map(id => jpReports.get(id));
+}
+
+function snapshotAt(series, index) {
+  if (series[index].src === 'CENC') return series[index];
+  const snapshot = combineJP(series.slice(0, index + 1));
+  snapshot.place = jpPlace(snapshot);
+  return snapshot;
+}
+
+function selectedSnapshot() {
+  if (!selected) return null;
+  const latest = eventFor(selected.region, selected.id);
+  if (!latest || !selected.reportId) return latest;
+  const series = reportSeries(latest);
+  const index = series.findIndex(r => (r.versionKey ?? r.id) === selected.reportId);
+  if (index < 0) {
+    selected.reportId = null;
+    return latest;
+  }
+  return snapshotAt(series,index);
+}
+
+function describeReport(item, previous) {
+  const notes = [];
+  if (item.correction && item.correction !== 'None' && item.correction !== 'Unknown') notes.push('订正');
+  if (hasCoordinates(item) && (!previous || !hasCoordinates(previous)))
+    notes.push(previous ? '新增震中' : '首次收录震中');
+  if (previous && hasCoordinates(previous) && hasCoordinates(item)) {
+    if (item.lat !== previous.lat || item.lon !== previous.lon) notes.push('震中坐标更新');
+    else if (item.place !== previous.place) notes.push('地名更新');
+    if (item.depth !== previous.depth) notes.push(`${depthText(previous.depth)} → ${depthText(item.depth)}`);
+  }
+  if (previous && item.mag !== null && previous.mag !== null && previous.mag !== item.mag)
+    notes.push(`${magnitudeText(previous.mag)} → ${magnitudeText(item.mag)}`);
+  if (previous?.intScale && item.intScale && previous.intScale !== item.intScale)
+    notes.push(`${intLabel(previous.intScale)} → ${intLabel(item.intScale)}`);
+  if (item.points?.length) {
+    const isArea = item.points[0].isArea;
+    const count = readingCount(item);
+    const diff = previous?.points[0]?.isArea === isArea ? count - readingCount(previous) : 0;
+    const delta = diff ? `（${diff > 0 ? '+' : ''}${diff}）` : '';
+    notes.push(`${count} 个${isArea ? '区域' : '测站'}${delta}`);
+  }
+  return notes.join(' · ') || '参数更新';
+}
+
+function renderTimeline(latest, item) {
+  const series = reportSeries(latest);
+  const isCN = item.src === 'CENC';
+  const timeline = byId('timeline');
+  timeline.hidden = isCN && series.length < 2;
+  if (timeline.hidden) return;
+  const index = selected.reportId ? series.findIndex(r => (r.versionKey ?? r.id) === selected.reportId) : series.length - 1;
+  const previous = index > 0 ? snapshotAt(series, index-1) : null;
+  const type = isCN ? '本页目录记录' : reportTitles.get(item.issueType) || '地震信息';
+  const unit = isCN ? '版' : '报';
+  byId('report-type').textContent = type;
+  byId('report-step').textContent = (selected.reportId ? '历史' : '最新') + ` · ${index+1} / ${series.length} ${unit}`;
+  byId('report-change').textContent = describeReport(item, previous);
+  const slider = byId('report-slider');
+  slider.max = series.length;
+  slider.value = index + 1;
+  slider.ariaValueText = `第 ${index+1} ${unit}，${type}`;
+  byId('prev-report').textContent = isCN ? '← 上一版' : '← 上一报';
+  byId('next-report').textContent = isCN ? '下一版 →' : '下一报 →';
+  for (const id of ['report-slider','prev-report','next-report','last-report']) byId(id).hidden = series.length < 2;
+  byId('prev-report').disabled = index === 0;
+  byId('next-report').disabled = byId('last-report').disabled = index === series.length - 1;
+}
+
+function chooseReport(position) {
+  if (!selected) return;
+  const latest = eventFor(selected.region, selected.id);
+  const series = reportSeries(latest);
+  const step = series[position-1];
+  if (!step) return;
+  removeWave(replayWave);
+  selected.reportId = position === series.length ? null : step.versionKey ?? step.id;
+  renderDetail(latest);
+}
+
+function readingCount(item) {
+  return item.distribution ? Object.values(item.distribution).reduce((n,count) => n + count, 0) : item.points.length;
+}
+
+function distributionHTML(item) {
+  const counts = item.distribution || {};
+  if (!item.distribution) {
+    for (const p of item.points) if (p.scale !== 46) counts[p.scale] = (counts[p.scale] || 0) + 1;
+  }
+  const levels = Object.keys(counts).map(Number);
+  if (levels.length < 2) return '';
+  return '<div class="distribution">' + levels.map(scale =>
+    `<span style="--tone:${intColor(scale)}">${intLabel(scale).slice(2)}<b>${counts[scale]}</b></span>`).join('') + '</div>';
+}
+
+function renderDetail(latest) {
+  const item = selectedSnapshot();
+  byId('detail-title').textContent = item.place;
+  const lines = [
+    [item.src, magnitudeText(item.mag), intLabel(item.intScale) && `最大${intLabel(item.intScale)}`].filter(Boolean).join(' · '),
+    `发震 ${fmt(item.ts)}（本地时间）`,
+    hasCoordinates(item) ? `${depthText(item.depth)} · 纬度 ${item.lat}° / 经度 ${item.lon}°` : '震中位置待报'
+  ];
+  byId('detail-summary').textContent = lines.join('\n');
+  renderTimeline(latest, item);
+  const issued = item.publishedAt ? fmt(item.publishedAt) : '未提供';
+  const channel = item.src === 'JMA' ? 'P2P' : 'Wolfx';
+  const reception = exampleMode ? '历史样本' : `${item.historical ? '历史补查' : '本页接收'} ${fmt(item.receivedAt)}`;
+  byId('detail-times').textContent = `发布 ${issued}\n${channel} · ${reception}`;
+  renderComparison(item);
+  const play = byId('start-replay');
+  play.disabled = !canDrawWaves(item);
+  play.textContent = !map ? '地图未载入' : play.disabled ? '待震中和深度公布后可回放' : '回放 P/S 波 · 估算';
+  const sections = [];
+  if (item.src === 'JMA') {
+    const readings = item.points.filter(p => p.scale !== 46);
+    const estimates = item.points.filter(p => p.scale === 46);
+    const dist = distributionHTML(item);
+    if (dist) sections.push(`<h3>震度分布 · ${item.points[0].isArea ? '区域' : '测站'}数</h3>${dist}`);
+    for (const [title, points] of [['各地实测震度', readings], ['未收到观测值 · 推定', estimates]]) {
+      if (!points.length) continue;
+      const rows = points.map(p => `<div class="reading"><span>${esc(p.pref)} · ${esc(p.addr)}（${p.isArea ? '区域' : '测站'}）</span>
+        <span style="color:${intColor(p.scale)}">${intLabel(p.scale)}</span></div>`);
+      const more = rows.length > 12
+        ? `<details><summary>展开其余 ${rows.length-12} 条</summary>${rows.slice(12).join('')}</details>` : '';
+      const heading = item.distribution ? '测站节选 · 震度 5 弱及以上' : title;
+      sections.push(`<h3>${heading} · ${rows.length}</h3>${rows.slice(0,12).join('')}${more}`);
+    }
+    if (!sections.length) sections.push('<p>本报暂无各地震度</p>');
+  }
+  byId('detail-observations').innerHTML = sections.join('');
+}
+
+function openDetail(region, id, centerMap) {
+  const item = eventFor(region, id);
+  if (!item) return;
+  initialCatalogs.clear();
+  if (selected) findRow(selected.region, selected.id)?.setAttribute('aria-pressed', 'false');
+  if (selected?.region !== region || eventFor(region, selected.id)?.id !== item.id) removeWave(replayWave);
+  selected = {region, id, reportId:null};
+  findRow(region, id)?.setAttribute('aria-pressed', 'true');
+  if (centerMap && map && hasCoordinates(item)) {
+    const point = [item.lat, item.lon];
+    if (exampleMode) map.setView([43.7,147.375],7);
+    else if (window.innerWidth > 760 && map.getSize) {
+      const projected = map.project(point, 8).subtract([Math.floor(byId('event-detail').offsetWidth/2) || 182, 0]);
+      map.setView(map.unproject(projected,8),8);
+    } else map.setView(point,8);
+  }
+  renderDetail(item);
+  const panel = byId('event-detail');
+  panel.hidden = false;
+  panel.scrollTop = 0;
+  if (!exampleMode) byId('close-detail').focus({preventScroll:true});
+}
+
+function closeDetail(restoreFocus = false) {
+  if (!selected) return;
+  removeWave(replayWave);
+  if (exampleMode) return;
+  const row = findRow(selected.region, selected.id);
+  row?.setAttribute('aria-pressed', 'false');
+  selected = null;
+  byId('event-detail').hidden = true;
+  if (restoreFocus) row?.focus({preventScroll:true});
+}
+
+function setSourceStatus(region, state, text) {
+  const el = byId(`${region}-status`);
+  el.dataset.state = state;
+  el.textContent = `${region.toUpperCase()} · ${text}`;
+}
+
+async function fetchJSON(url) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT);
+  try {
+    const response = await fetch(url, {signal:controller.signal, cache:'no-store'});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.json();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 /* ══════════════════════════════════════
    JAPAN — P2P WEBSOCKET  +  REST init
 ══════════════════════════════════════ */
-let jpItems = [];   // sorted by ts desc
-let wsRetry  = 1000;
-let ws       = null;
+function parseP2P(raw, now = Date.now()) {
+  const eq = raw?.earthquake;
+  const ts = sourceTime(eq?.time, '+09:00');
+  if (raw?.code !== 551 || !raw.id || !Number.isFinite(ts) || ts < now - DAY || ts > now + 60_000) return null;
+  const h = eq.hypocenter ?? {};
+  const mag = numberOrNull(h.magnitude);
+  const intScale = intMeta(eq.maxScale) ? eq.maxScale : null;
+  const points = (Array.isArray(raw.points) ? raw.points : [])
+    .filter(p => typeof p?.addr === 'string' && p.addr && intMeta(p.scale))
+    .map(p => ({pref:typeof p.pref === 'string' ? p.pref : '', addr:p.addr, isArea:p.isArea === true, scale:p.scale}))
+    .sort((a, b) => b.scale - a.scale || a.addr.localeCompare(b.addr, 'ja'));
+  if (mag === null && intScale === null && !points.length) return null;
+  const publishedAt = sourceTime(raw.issue?.time, '+09:00') || null;
+  const report = {
+    id:String(raw.id), ts, publishedAt, issuedAt:publishedAt || sourceTime(raw.time, '+09:00') || ts,
+    lat:h.latitude, lon:h.longitude, depth:numberOrNull(h.depth), mag, place:typeof h.name === 'string' ? h.name : '',
+    intScale, points, issueType:raw.issue?.type, correction:raw.issue?.correct,
+    receivedAt:now, src:'JMA'
+  };
+  if (!hasCoordinates(report)) { report.lat = null; report.lon = null; }
+  return report;
+}
 
-function parseP2P(item) {
-  const eq = item.earthquake, h = eq?.hypocenter;
-  if (!h || !h.magnitude || h.magnitude < 0) return null;
-  const ts = p2t(eq.time);
-  if (Date.now() - ts > 86400000) return null;
+// Later bulletins may supply the hypocenter and station readings separately.
+function byIssue(a, b) {
+  return a.issuedAt - b.issuedAt || a.id.localeCompare(b.id);
+}
+
+function combineJP(reports) {
+  const newest = [...reports].sort((a, b) => byIssue(b,a));
+  const location = newest.find(hasCoordinates);
   return {
-    id:       String(item.id),
-    mag:      h.magnitude,
-    lat:      h.latitude,
-    lon:      h.longitude,
-    depth:    h.depth ?? 10,
-    place:    h.name || '不明',
-    ts,
-    intScale: eq.maxScale ?? -1,
-    src:      'JMA'
+    ...newest[0], lat:location?.lat ?? null, lon:location?.lon ?? null,
+    place:newest.find(r => r.place)?.place || '',
+    mag:newest.find(r => r.mag !== null)?.mag ?? null,
+    depth:newest.find(r => r.depth !== null)?.depth ?? null,
+    intScale:newest.find(r => r.intScale !== null)?.intScale ?? null,
+    points:newest.find(r => r.points.length)?.points ?? []
   };
 }
 
-function renderJP(newItems, triggerWave) {
-  document.getElementById('jp-cnt').textContent = jpItems.length;
-  document.getElementById('jpn').textContent    = jpItems.length;
-  document.getElementById('total-s').textContent =
-    `TOTAL ${jpItems.length + parseInt(document.getElementById('cnn').textContent||0)} EVENTS`;
+function rememberJP(report, historical) {
+  const prior = jpReports.get(report.id);
+  // On a timestamp tie, keep data already received live ahead of a REST snapshot.
+  const ordered = historical ? [prior, report] : [report, prior];
+  const saved = prior ? combineJP(ordered) : report;
+  saved.receivedAt = prior?.receivedAt ?? report.receivedAt;
+  saved.historical = prior?.historical ?? historical;
+  jpReports.set(report.id, saved);
+  if (historical) jpNotices.set(report.id, Math.max(jpNotices.get(report.id) ?? 0, saved.intScale ?? 0));
+}
 
-  // sound + alert + wave for truly new items
-  if (triggerWave && newItems.length) {
-    const sorted = [...newItems].sort((a,b) => b.mag - a.mag);
-    const top    = sorted[0];
-    playEEW(top.intScale ?? 0, top.mag);
-    if (top.mag >= 3) {
-      showAlert(top.mag, top.intScale ?? 0, top.place, true);
-      autoZoom(top.lat, top.lon, top.mag);
+// ScalePrompt updates repeat earlier areas, sometimes raising their intensity.
+// A shared prefecture alone is insufficient to join two sets of observations.
+function groupPendingJP(reports) {
+  const chains = [];
+  const ordered = [...reports].sort(byIssue);
+  for (const report of ordered) {
+    const isPrompt = report.issueType === 'ScalePrompt' && report.points.length > 0 &&
+      report.points.every(p => p.isArea && p.pref);
+    const areas = isPrompt ? new Map(report.points.map(p => [p.pref + '/' + p.addr, p.scale])) : null;
+    const matches = areas ? chains.filter(c => c.areas &&
+      c.group.at(-1).issuedAt < report.issuedAt &&
+      [...c.areas].every(([key, scale]) => areas.get(key) >= scale)) : [];
+    if (matches.length === 1) {
+      matches[0].group.push(report);
+      matches[0].areas = areas;
+    } else {
+      chains.push({group:[report], areas});
     }
-    sorted.forEach(it => {
-      const spike = Math.min(1, it.mag/6);
-      for (let i=0; i<8; i++) setTimeout(() => pushSeis('jp', spike*(1-i*.12)), i*50);
-      launchWaves(it.lat, it.lon, it.depth, it.mag, it.ts, it.intScale ?? 0);
+  }
+  return chains.map(c => c.group);
+}
+
+function groupJPAtTime(reports) {
+  const located = new Map();
+  const pending = [];
+  for (const report of reports) {
+    if (!hasCoordinates(report)) { pending.push(report); continue; }
+    const key = `${report.lat}/${report.lon}`;
+    if (!located.has(key)) located.set(key, []);
+    located.get(key).push(report);
+  }
+  const groups = [...located.values()];
+  // Bulletin IDs identify reports. A shared (often minute-rounded) time alone cannot identify a quake.
+  const evidence = groups.map(group => ({
+    group,
+    names:new Set(group.map(r => r.place).filter(Boolean)),
+    prefs:new Set(group.flatMap(r => r.points.map(p => p.pref)).filter(Boolean))
+  }));
+  const chains = groupPendingJP(pending);
+  const candidates = chains.map(chain => {
+    const report = chain.at(-1);
+    return evidence.filter(e => {
+      if (e.names.has(report.place) || report.points.some(p => e.prefs.has(p.pref))) return true;
+      // A Destination bulletin can precede all station data (北海道 → 北海道東方沖).
+      return report.issueType === 'ScalePrompt' && !e.prefs.size &&
+        e.group.some(r => r.issueType === 'Destination' && report.points.some(p =>
+          p.isArea && p.scale === report.intScale && /[都道府県]$/.test(p.pref) && r.place.startsWith(p.pref)));
     });
-  }
-
-  // rebuild markers
-  removeMarkers(markersJP);
-  jpItems.forEach(it => addMarker(it, markersJP));
-
-  // rebuild list HTML
-  const newSet = new Set((triggerWave ? newItems : []).map(x => x.id));
-  const html = jpItems.map(it => {
-    const ms = it.mag.toFixed(1), dep = (it.depth||0).toFixed(0);
-    const cls = magCls(it.mag), nc = newSet.has(it.id) ? 'new' : '';
-    const im  = intMeta(it.intScale || 0);
-    const intHtml = im
-      ? `<div class="int-badge" style="background:${im.bg};color:${im.color};
-           border:1px solid ${im.color}">${im.label}</div>` : '';
-    return `<div class="eq-item ${cls} ${nc}"
-        onclick="gotoMarker(${it.lat},${it.lon},'${it.id}','jp')">
-      <div class="mag-col">
-        <div class="mag-n">M${ms}</div>
-        <div class="mag-s">${magLbl(it.mag)}</div>
-        ${intHtml}
-      </div>
-      <div class="info-col">
-        <div class="eq-loc" title="${esc(it.place)}">${esc(it.place)}</div>
-        <div class="eq-meta">
-          <span class="eq-ago" data-ts="${it.ts}">${ago(it.ts)}</span>
-          <span>↓${dep}km</span>
-        </div>
-      </div>
-    </div>`;
-  }).join('');
-  document.getElementById('jp-list').innerHTML = html || '<div class="ph">暂无记录</div>';
-  scheduleAgoRefresh();
+  });
+  chains.forEach((chain, index) => {
+    const matches = candidates[index];
+    if (matches.length === 1 && candidates.filter(list => list.includes(matches[0])).length === 1) {
+      matches[0].group.push(...chain);
+    } else {
+      groups.push(chain);
+    }
+  });
+  return groups;
 }
 
-/* Initial REST load */
-async function loadJPHistory() {
+function rebuildJP(now = Date.now()) {
+  const buckets = new Map();
+  const cutoff = now - DAY;
+  for (const [id, report] of jpReports) {
+    if (report.ts < cutoff) { jpReports.delete(id); jpNotices.delete(id); continue; }
+    if (!buckets.has(report.ts)) buckets.set(report.ts, []);
+    buckets.get(report.ts).push(report);
+  }
+  const items = new Map(), aliases = new Map();
+  for (const bucket of buckets.values()) {
+    for (const group of groupJPAtTime(bucket)) {
+      const item = combineJP(group);
+      item.bulletins = group.sort(byIssue).map(r => r.id);
+      item.place = jpPlace(item);
+      items.set(item.id, item);
+      group.forEach(r => aliases.set(r.id, item.id));
+    }
+  }
+  events.jp = items;
+  jpAliases = aliases;
+}
+
+let historyBusy = false, historyQueued = false, historyTimer = null;
+let lastJPHistory = 0;
+const clockTime = ts => new Date(ts).toLocaleTimeString('zh-CN', {hour12:false});
+
+function sourceSummary(region) {
+  const isJP = region === 'jp';
+  const synced = isJP ? lastJPHistory : lastCNSuccess;
+  if (!synced) return;
+  const label = isJP ? 'JMA' : 'CENC';
+  const el = byId(isJP ? 'jp-history-status' : 'cn-source-status');
+  const latest = Math.max(0, ...[...events[region].values()].map(item => item.publishedAt || 0));
+  const pub = latest ? ' · 最近发布 ' + clockTime(latest) : '';
+  el.textContent = label + ' 同步 ' + clockTime(synced) + pub;
+  el.title = (isJP ? 'P2P' : 'Wolfx') + ' 目录同步 ' + fmt(synced) +
+    (latest ? '，目录内最近发布 ' + fmt(latest) : '，暂无可用发布时间') + '（本地时间）';
+}
+
+async function syncJPHistory() {
+  clearTimeout(historyTimer);
+  historyTimer = null;
+  if (!navigator.onLine) return;
+  if (historyBusy) { historyQueued = true; return; }
+  historyBusy = true;
+  const status = byId('jp-history-status');
+  status.textContent = '日本目录 · 正在同步';
   try {
-    const res = await fetch('https://api.p2pquake.net/v2/history?codes=551&limit=100');
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    const cutoff = Date.now() - 86400000;
-    const items = data.map(parseP2P).filter(Boolean)
-      .filter(it => it.ts > cutoff)
-      .sort((a,b) => b.ts - a.ts);
-    items.forEach(it => knownJP.set(it.id, it));
-    jpItems = [...knownJP.values()].sort((a,b) => b.ts - a.ts);
-    renderJP([], false);  // historical load — no waves/sound
-  } catch(e) {
-    document.getElementById('jp-list').innerHTML =
-      `<div class="ph" style="color:#ef4444">初期ロード失敗<br><span style="font-size:9px">${e.message}</span></div>`;
+    const cutoff = Date.now() - DAY, batch = [];
+    const pageSize = 100;
+    let lastId = null;
+    for (let offset = 0; ; offset += pageSize) {
+      const page = await fetchJSON(`https://api.p2pquake.net/v2/history?codes=551&limit=${pageSize}&offset=${offset}`);
+      if (!Array.isArray(page)) throw new Error('目录格式异常');
+      for (const raw of page) {
+        const report = parseP2P(raw);
+        if (report) batch.push(report);
+      }
+      if (page.length < pageSize) break;
+      const tail = page[page.length - 1];
+      if (sourceTime(tail.time || tail.issue?.time, '+09:00') < cutoff) break;
+      if (!tail.id || tail.id === lastId) throw new Error('历史分页未推进');
+      lastId = tail.id;
+    }
+    batch.forEach(report => rememberJP(report, true));
+    rebuildJP();
+    renderCatalog('jp');  // Backfill never beeps, pans the map or starts live waves.
+    lastJPHistory = Date.now();
+    sourceSummary('jp');
+    // A failed WebSocket must not leave the initial REST result frozen.
+    if (navigator.onLine && ws?.readyState !== WebSocket.OPEN) historyTimer = setTimeout(syncJPHistory, 60_000);
+  } catch {
+    const previous = lastJPHistory ? ` · 上次 ${clockTime(lastJPHistory)}` : '';
+    status.textContent = `日本目录 · 同步失败，稍后重试${previous}`;
+    if (!events.jp.size && !lastJPHistory) byId('jp-list').textContent = '日本历史目录暂不可用';
+    historyTimer = setTimeout(syncJPHistory, 30_000);
+  } finally {
+    historyBusy = false;
+    if (historyQueued) { historyQueued = false; syncJPHistory(); }
   }
 }
 
-/* WebSocket */
-function initWS() {
-  const wsTag = document.getElementById('ws-tag');
-  try {
-    ws = new WebSocket('wss://api.p2pquake.net/v2/ws');
-  } catch(e) { scheduleWSRetry(); return; }
+let ws = null, wsRetry = 1000, wsTimer = null, liveSince = 0, handshakeTimer = null;
 
-  ws.onopen = () => {
-    wsTag.textContent = 'WS ●';
-    wsTag.className = 'ws-tag on';
+function shouldNotifyJP(item, fresh) {
+  const levels = item.bulletins.filter(id => jpNotices.has(id)).map(id => jpNotices.get(id));
+  const previous = Math.max(0, ...levels);
+  const level = item.intScale ?? 0;
+  // A source-only report can arrive before any stations corroborate an earlier
+  // prompt. Keep its row and marker independent. Defer sound, not association.
+  if (fresh && !levels.length && item.issueType === 'Destination' && !level &&
+      [...events.jp.values()].some(other => other.ts === item.ts && !hasCoordinates(other) &&
+        other.issueType === 'ScalePrompt' && other.bulletins.some(id => jpNotices.has(id)))) return false;
+  const notify = fresh && (!levels.length || (previous > 0 && level > previous && level >= 30));
+  for (const id of item.bulletins) jpNotices.set(id, Math.max(previous, level));
+  return notify;
+}
+
+function receiveJP(raw) {
+  const report = parseP2P(raw);
+  if (!report) return;
+  const previous = events.jp, aliases = jpAliases;
+  rememberJP(report, false);
+  rebuildJP();
+  const item = eventFor('jp', report.id);
+  if (!item) return;
+  const priors = item.bulletins.map(id => previous.get(aliases.get(id))).filter(Boolean);
+  const now = Date.now();
+  const freshSince = now - lastTick > WAKE_GAP ? Math.max(liveSince, now - WAKE_GAP) : liveSince;
+  const fresh = report.issuedAt >= freshSince;
+  const announce = shouldNotifyJP(item, fresh);
+  renderCatalog('jp', new Set(fresh && !priors.length ? [item.id] : []));
+  if (!historyBusy && !historyTimer) sourceSummary('jp');
+  if (announce) {
+    playEEW(item.intScale, item.mag);
+    if (item.mag >= 3 || item.intScale >= 30) showAlert(item.mag, item.intScale, item.place);
+  }
+  if (fresh && canDrawWaves(item) && !priors.some(canDrawWaves)) launchWaves(item);
+  if (fresh && !priors.some(hasCoordinates) && (item.mag >= 3 || item.intScale >= 30)) autoZoom(item);
+}
+
+function retryJP() {
+  clearTimeout(wsTimer);
+  setSourceStatus('jp', 'error', navigator.onLine ? '推送断开，重连中' : '推送离线');
+  if (!navigator.onLine) return;
+  if (!historyTimer && !historyBusy) historyTimer = setTimeout(syncJPHistory, 60_000);
+  wsTimer = setTimeout(connectJP, wsRetry);
+  wsRetry = Math.min(wsRetry * 1.5, 30_000);
+}
+
+function connectJP(replace = false) {
+  if (!replace && ws && ws.readyState <= WebSocket.OPEN) return;
+  clearTimeout(wsTimer);
+  clearTimeout(handshakeTimer);
+  if (ws) {
+    ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+    ws.close();
+    ws = null;
+  }
+  if (!navigator.onLine) { retryJP(); return; }
+  setSourceStatus('jp', 'wait', '推送连接中');
+  let socket;
+  try { socket = new WebSocket('wss://api.p2pquake.net/v2/ws'); }
+  catch { retryJP(); return; }
+  ws = socket;
+  handshakeTimer = setTimeout(() => {
+    if (ws !== socket || socket.readyState === WebSocket.OPEN) return;
+    socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+    socket.close();
+    ws = null;
+    retryJP();
+  }, REQUEST_TIMEOUT);
+  socket.onopen = () => {
+    clearTimeout(handshakeTimer);
+    liveSince = Math.floor(Date.now() / 1000) * 1000;
     wsRetry = 1000;
+    setSourceStatus('jp', 'ok', '推送已连接');
+    syncJPHistory();
   };
-
-  ws.onmessage = e => {
+  socket.onmessage = e => {
     let msg;
     try { msg = JSON.parse(e.data); } catch { return; }
-    if (msg.code !== 551) return;
-
-    const item = parseP2P(msg);
-    if (!item) return;
-    if (knownJP.has(item.id)) return;  // already known
-
-    knownJP.set(item.id, item);
-    // Prune entries older than 24h
-    const cutoff = Date.now() - 86400000;
-    for (const [id, it] of knownJP) if (it.ts < cutoff) knownJP.delete(id);
-    jpItems = [...knownJP.values()].sort((a,b) => b.ts - a.ts);
-
-    renderJP([item], true);  // trigger waves + sound
+    receiveJP(msg);
   };
-
-  ws.onclose = () => {
-    wsTag.textContent = 'WS ○';
-    wsTag.className = 'ws-tag off';
-    scheduleWSRetry();
-  };
-  ws.onerror = () => ws.close();
+  socket.onclose = () => { clearTimeout(handshakeTimer); ws = null; retryJP(); };
+  socket.onerror = () => socket.close();
 }
-
-function scheduleWSRetry() {
-  setTimeout(initWS, wsRetry);
-  wsRetry = Math.min(wsRetry * 1.5, 30000);
-}
-
 /* ══════════════════════════════════════
    CHINA — CENC via wolfx.jp aggregator
-   Returns CENC reviewed catalog in JSON.
+   Returns CENC catalog reports in JSON.
    Time field is China Standard Time (UTC+8).
 ══════════════════════════════════════ */
 async function fetchCN() {
-  const res = await fetch('https://api.wolfx.jp/cenc_eqlist.json');
-  if (!res.ok) throw new Error(`wolfx HTTP ${res.status}`);
-  const raw = await res.json();
-  const cutoff = Date.now() - 86400000;
-  const items = [];
-  for (const [key, eq] of Object.entries(raw)) {
-    if (key === 'md5' || !eq.time) continue;
-    const lat = parseFloat(eq.latitude);
-    const lon = parseFloat(eq.longitude);
-    const mag = parseFloat(eq.magnitude);
-    if (isNaN(lat) || isNaN(lon) || isNaN(mag)) continue;
-    // Filter for China mainland + surrounding region
-    if (lat < 15 || lat > 55 || lon < 70 || lon > 140) continue;
-    if (mag < 1.0) continue;
-    // time is CST (UTC+8)
-    const ts = new Date(eq.time.replace(' ', 'T') + '+08:00').getTime();
-    if (ts < cutoff) continue;
-    items.push({
-      id:    eq.EventID || key,
-      mag,
-      lat,
-      lon,
-      depth: parseFloat(eq.depth) || 0,
-      place: eq.location || eq.placeName || '未知',
-      ts,
-      intScale: 0,
-      src: 'CENC'
+  const raw = await fetchJSON('https://api.wolfx.jp/cenc_eqlist.json');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('目录格式异常');
+  const rows = Object.entries(raw).filter(([key]) => /^No\d+$/.test(key));
+  if (!rows.length && Object.keys(raw).length && !('md5' in raw)) throw new Error('目录缺少条目');
+  const cutoff = Date.now() - DAY;
+  const records = new Map();
+  let validRows = 0;
+  for (const [, eq] of rows) {
+    if (!eq) continue;
+    const lat = finiteNumber(eq.latitude), lon = finiteNumber(eq.longitude);
+    const mag = numberOrNull(eq.magnitude), ts = sourceTime(eq.time, '+08:00');
+    if (!hasCoordinates({lat, lon})) continue;
+    if (mag === null || !Number.isFinite(ts) || ts > Date.now()+60_000) continue;
+    validRows++;
+    if (mag < 1 || ts < cutoff) continue;
+    const id = String(eq.EventID || `${ts}/${lat}/${lon}`);
+    const issuedAt = sourceTime(eq.ReportTime, '+08:00') || null;
+    if (records.has(id) && records.get(id).issuedAt >= issuedAt) continue;
+    records.set(id, {
+      id, ts, issuedAt, publishedAt:issuedAt, mag, lat, lon, depth:numberOrNull(eq.depth),
+      place:eq.location || eq.placeName || '未知', intScale:null, src:'CENC', issueType:eq.type
     });
   }
-  return items.sort((a, b) => b.ts - a.ts);
+  if (rows.length && !validRows) throw new Error('目录记录异常');
+  return [...records.values()].sort((a, b) => b.ts - a.ts);
 }
 
-function renderCN(items) {
-  const signature = items.map(f => [f.id,f.ts,f.mag,f.lat,f.lon,f.depth].join(':')).join('|');
-  if (!firstCN && signature === cnSignature) {
-    document.getElementById('cn-source-status').textContent =
-      `JP: P2P地震情報 WebSocket (JMA) · CN: CENC via wolfx.jp · 数据未变化 · 接收 ${new Date().toLocaleTimeString('zh-CN',{hour12:false})}`;
-    return;
+function rememberCN(item) {
+  // Slot numbers change on each insertion. Keep revisions by source ID, including
+  // older responses that arrive late, without rolling back the current display.
+  const versions = cnVersions.get(item.id) || [];
+  const versionKey = JSON.stringify(item);
+  if (!versions.some(v => v.versionKey === versionKey)) {
+    versions.push({...item, versionKey, receivedAt:Date.now()});
+    versions.sort((a,b) => (a.publishedAt ?? 0) - (b.publishedAt ?? 0) || a.receivedAt - b.receivedAt);
+    cnVersions.set(item.id, versions);
   }
-  cnSignature = signature;
-  document.getElementById('cn-cnt').textContent = items.length;
-  document.getElementById('cnn').textContent    = items.length;
-  document.getElementById('total-s').textContent =
-    `TOTAL ${jpItems.length + items.length} EVENTS`;
-
-  const newItems = firstCN ? [] : items.filter(f => !knownCN.has(f.id));
-  knownCN.clear(); items.forEach(f => knownCN.add(f.id));
-
-  if (newItems.length) {
-    newItems.sort((a,b) => b.mag - a.mag);
-    const top = newItems[0];
-    const spike = Math.min(1, top.mag / 6);
-    for (let i=0; i<8; i++) setTimeout(() => pushSeis('cn', spike*(1-i*.12)), i*55);
-    newItems.slice(0,2).forEach((f,i) =>
-      setTimeout(() => beepCN(f.mag), i*350)
-    );
-    if (top.mag >= 3) {
-      showAlert(top.mag, 0, top.place, false);
-      autoZoom(top.lat, top.lon, top.mag);
-      launchWaves(top.lat, top.lon, top.depth, top.mag, top.ts, 0);
-    }
-  }
-
-  removeMarkers(markersCN);
-  const newSet = new Set(newItems.map(f => f.id));
-  items.forEach(f => addMarker(f, markersCN));
-
-  const html = items.map(f => {
-    const ms = f.mag.toFixed(1), dep = f.depth.toFixed(0);
-    const cls = magCls(f.mag), nc = newSet.has(f.id) ? 'new' : '';
-    return `<div class="eq-item ${cls} ${nc}"
-        onclick="gotoMarker(${f.lat},${f.lon},'${f.id}','cn')">
-      <div class="mag-col">
-        <div class="mag-n">M${ms}</div>
-        <div class="mag-s">${magLbl(f.mag)}</div>
-      </div>
-      <div class="info-col">
-        <div class="eq-loc" title="${esc(f.place)}">${esc(f.place)}</div>
-        <div class="eq-meta">
-          <span class="eq-ago" data-ts="${f.ts}">${ago(f.ts)}</span>
-          <span>↓${dep}km</span>
-          <span class="eq-src">CENC</span>
-        </div>
-      </div>
-    </div>`;
-  }).join('');
-  document.getElementById('cn-list').innerHTML = html || '<div class="ph">暂无记录</div>';
-  firstCN = false;
+  return versions.at(-1);
 }
 
+function renderCN(items, silent) {
+  const newcomers = silent ? [] : items.filter(item => inCNScope(item) && !cnVersions.has(item.id))
+    .sort((a, b) => b.mag - a.mag);
+  events.cn = new Map(items.map(item => [item.id, rememberCN(item)]));
+  renderCatalog('cn', new Set(newcomers.map(item => item.id)));
+  if (!newcomers.length) return;
+  const top = newcomers[0];
+  newcomers.slice(0, 2).forEach((item, i) => setTimeout(() => beepCN(item.mag), i*350));
+  if (top.mag >= 3) {
+    showAlert(top.mag, null, top.place);
+    autoZoom(top);
+    launchWaves(top);
+  }
+}
 function beepCN(mag) {
   if (!soundOn) return;
   try {
@@ -817,55 +1457,61 @@ function beepCN(mag) {
   } catch(e){}
 }
 
-async function updateCN() {
-  setStatus('loading');
+let cnBusy = false, cnCatchUp = false, cnTimer = null, cnNextAt = 0;
+let lastCNSuccess = 0, cnSignature = null;
+
+async function updateCN(silent = false) {
+  if (!navigator.onLine) return;
+  if (cnBusy) { if (silent) cnCatchUp = true; return; }
+  cnBusy = true;
+  clearTimeout(cnTimer);
+  cnNextAt = 0;
+  byId('cd').textContent = '—';
+  setSourceStatus('cn', 'wait', '目录请求中');
   try {
-    const data = await fetchCN();
-    renderCN(data);
-    const ts = new Date().toLocaleTimeString('zh-CN',{hour12:false});
-    document.getElementById('upd').textContent = ts;
-    document.getElementById('cn-source-status').textContent =
-      `JP: P2P地震情報 WebSocket (JMA) · CN: CENC via wolfx.jp · 数据接收 ${ts}`;
-    document.title = `地震速報 [${ts}]`;
-    setStatus('ok');
-    animProg();
-  } catch(e) {
-    setStatus('error');
-    if (firstCN) document.getElementById('cn-list').innerHTML =
-      `<div class="ph" style="color:#ef4444">CENC 连接失败<br><span style="font-size:9px">${esc(e.message)}</span></div>`;
+    const items = await fetchCN();
+    if (cnCatchUp || !navigator.onLine) return;
+    const signature = JSON.stringify(items);
+    if (signature !== cnSignature) {
+      const gap = Date.now() - lastCNSuccess;
+      renderCN(items, silent || !lastCNSuccess || gap > 2 * CN_REFRESH + REQUEST_TIMEOUT);
+      cnSignature = signature;
+    }
+    lastCNSuccess = Date.now();
+    sourceSummary('cn');
+    setSourceStatus('cn', 'ok', '目录已同步');
+  } catch (err) {
+    const reason = err.name === 'AbortError' ? '请求超时' : '请求失败';
+    setSourceStatus('cn', 'error', navigator.onLine ? `${reason}，等待重试` : '目录离线');
+    if (!lastCNSuccess) byId('cn-list').textContent = '中国地震目录暂不可用';
+  } finally {
+    cnBusy = false;
+    const again = cnCatchUp;
+    cnCatchUp = false;
+    if (navigator.onLine) {
+      if (again) updateCN(true);
+      else {
+        cnNextAt = Date.now() + CN_REFRESH;
+        cnTimer = setTimeout(updateCN, CN_REFRESH);
+        byId('cd').textContent = `${CN_REFRESH / 1000}s`;
+        animProg();
+      }
+    }
   }
-  cnCd = CN_REFRESH;
 }
 
-/* ══════════════════════════════════════
-   STATUS / PROGRESS
-══════════════════════════════════════ */
-function setStatus(s) {
-  const d = document.getElementById('ldot'), t = document.getElementById('stxt');
-  ({ok:()=>{d.className='dot live';t.textContent='LIVE'},
-    loading:()=>{d.className='dot warn';t.textContent='FETCHING'},
-    error:()=>{d.className='dot err';t.textContent='ERROR'}})[s]?.();
-}
 function animProg() {
-  const b = document.getElementById('prog');
-  b.style.transition = 'none'; b.style.width = '0%';
+  const bar = byId('prog');
+  bar.style.transition = 'none'; bar.style.width = '0%';
   requestAnimationFrame(() => {
-    b.style.transition = `width ${CN_REFRESH}s linear`;
-    b.style.width = '100%';
+    bar.style.transition = `width ${CN_REFRESH / 1000}s linear`;
+    bar.style.width = '100%';
   });
 }
-
-/* goto */
-window.gotoMarker = function(lat, lon, id, region) {
-  if (!lat||!lon) return;
-  map.setView([lat, lon], 8, {animate:true});
-  const m = (region === 'cn' ? markersCN : markersJP)[id];
-  if (m) setTimeout(() => m.openPopup(), 450);
-};
-
 window.toggleFollow = function() {
   autoFollow = !autoFollow;
   const b = document.getElementById('followbtn');
+  b.ariaPressed = String(autoFollow);
   b.textContent = autoFollow ? '⌖ 跟随' : '⌖ 锁定';
   b.classList.toggle('off', !autoFollow);
 };
@@ -876,7 +1522,8 @@ window.toggleFollow = function() {
 window.toggleSound = function() {
   soundOn = !soundOn;
   const b = document.getElementById('sbtn');
-  b.textContent = soundOn ? '♪ 音効' : '♪ 静音';
+  b.ariaPressed = String(soundOn);
+  b.textContent = soundOn ? '♪ 音效' : '♪ 静音';
   b.classList.toggle('off', !soundOn);
   if (soundOn) try { getAC(); } catch(e){}
 };
@@ -884,19 +1531,160 @@ window.toggleSound = function() {
 /* ══════════════════════════════════════
    INIT
 ══════════════════════════════════════ */
-initMap();
-requestAnimationFrame(updateWaves);
-requestAnimationFrame(tickSeis);
+if (window.L) initMap();
+else byId('map-unavailable').hidden = false;
+byId('cn-scope').addEventListener('change', e => {
+  showAllCN = e.target.value === 'all';
+  renderCatalog('cn');
+});
 
-loadJPHistory().then(() => initWS());
-updateCN();
+byId('by-source').addEventListener('click', () => switchView(false));
+byId('by-time').addEventListener('click', () => switchView(true));
+for (const view of ['jp', 'cn', 'all']) {
+  byId(`${view}-list`).addEventListener('click', e => {
+    const row = e.target.closest('button[data-id]');
+    if (row) openDetail(row.dataset.region, row.dataset.id, true);
+  });
+}
+byId('close-detail').addEventListener('click', () => closeDetail(true));
+const reportSlider = byId('report-slider');
+reportSlider.addEventListener('input', () => chooseReport(Number(reportSlider.value)));
+byId('prev-report').addEventListener('click', () => chooseReport(Number(reportSlider.value) - 1));
+byId('next-report').addEventListener('click', () => chooseReport(Number(reportSlider.value) + 1));
+byId('last-report').addEventListener('click', () => chooseReport(Number(reportSlider.max)));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDetail(true); });
+byId('start-replay').addEventListener('click', () => {
+  const item = selectedSnapshot();
+  if (!item || !canDrawWaves(item)) return;
+  removeWave(replayWave);
+  map.setView([item.lat, item.lon], 6);
+  launchWaves(item, true);
+});
+byId('stop-replay').addEventListener('click', () => removeWave(replayWave));
 
-// CN polling countdown
-setInterval(() => {
-  cnCd = Math.max(0, cnCd - 1);
-  document.getElementById('cd').textContent = cnCd || '--';
-  if (cnCd === 0) updateCN();
-}, 1000);
+let lastTick = Date.now(), lastRecovery = 0;
+let hiddenSince = document.hidden ? lastTick : null;
+function resumeFeeds(forceSocket = false) {
+  const now = Date.now();
+  const sleep = now - lastTick > WAKE_GAP;
+  if (!navigator.onLine || (!forceSocket && !sleep && now - lastRecovery < 1500)) return;
+  lastRecovery = lastTick = now;
+  if (forceSocket || sleep || !ws || ws.readyState !== WebSocket.OPEN) {
+    // REST still loads if the transport is unavailable or the handshake stalls.
+    clearTimeout(historyTimer);
+    historyTimer = setTimeout(syncJPHistory, 1000);
+    connectJP(forceSocket || sleep);
+  } else {
+    syncJPHistory();
+  }
+  updateCN(true);
+}
+
+function goOffline() {
+  connectJP(true);
+  clearTimeout(historyTimer);
+  historyTimer = null;
+  clearTimeout(cnTimer);
+  cnNextAt = 0;
+  byId('cd').textContent = '—';
+  setSourceStatus('cn', 'error', '目录离线');
+}
+
+// Reduced historical fixture from P2P 551. Only changed area readings and
+// stations at 5- or above are embedded. Totals cover all reported stations.
+const hokkaidoSequence = [
+  ["6b252d86719739069125472e","21:56:37","ScalePrompt",[["北海道","根室地方中部",50],["北海道","釧路地方中南部",45],["北海道","根室地方北部",45],["北海道","根室地方南部",45],["北海道","網走地方",40],["北海道","釧路地方北部",40]]],
+  ["6b252d96719739069125472f","21:56:52","ScalePrompt",[["北海道","網走地方",45],["北海道","十勝地方中部",40],["北海道","北見地方",30],["北海道","日高地方東部",30],["北海道","十勝地方北部",30],["北海道","十勝地方南部",30]]],
+  ["6b252dd27197390691254730","21:57:52","ScalePrompt",[["北海道","紋別地方",30],["北海道","日高地方西部",30],["青森県","青森県津軽北部",30]]],
+  ["6b252df07197390691254731","21:58:22","ScalePrompt",[["北海道","渡島地方東部",40],["北海道","日高地方中部",40],["北海道","石狩地方北部",30],["北海道","石狩地方南部",30],["北海道","渡島地方西部",30],["北海道","空知地方南部",30],["北海道","胆振地方中東部",30],["青森県","青森県三八上北",40],["青森県","青森県下北",40],["青森県","青森県津軽南部",30],["岩手県","岩手県沿岸北部",30],["岩手県","岩手県内陸北部",30]]],
+  ["6b252df47197390691254732","21:58:27","Destination",[]],
+  ["6b252e2c7197390691254733","21:59:22","ScalePrompt",[["北海道","檜山地方",30],["岩手県","岩手県内陸北部",40],["岩手県","岩手県内陸南部",30],["宮城県","宮城県北部",30],["宮城県","宮城県中部",30],["山形県","山形県村山",30]]],
+  ["6b252e4a7197390691254734","21:59:53","DetailScale",[]],
+  ["6b2530ae7197390691254735","22:10:06","DetailScale",[]],
+];
+
+function showExample() {
+  document.body.classList.add('example');
+  byId('main').append(byId('event-detail'));
+  document.title = '历史示例 · 北海道 2026-12-18';
+  byId('page-mode').textContent = '历史示例 · 2026-12-18';
+  byId('mode-link').textContent = '返回实时';
+  byId('mode-link').href = window.location.pathname;
+  byId('map-caption').textContent = '历史示例 · 最终位置 · 非实时';
+  byId('jp-history-status').textContent = 'P2P · 8 份历史报告';
+  byId('cn-source-status').textContent = 'Wolfx · CENC 对照样本';
+  const asOf = Date.parse('2026-12-18T22:26:00+09:00');
+  const areas = new Map();
+  const stations = ['別海町常盤','別海町本別海','清里町羽衣町','浜中町茶内','中標津町丸山',
+    '標津町北２条','根室市厚床','根室市落石東','根室市珸瑤瑁'].map((addr,i) =>
+      ({addr,pref:'北海道',isArea:false,scale:i ? 45 : 50}));
+  const hypo = {name:'北海道東方沖',latitude:43.7,longitude:147,depth:40,magnitude:7.2};
+  for (const [id,clock,type,changes] of hokkaidoSequence) {
+    for (const [pref,addr,scale] of changes) areas.set(addr,{pref,addr,scale,isArea:true});
+    const prompt = type === 'ScalePrompt', detail = type === 'DetailScale';
+    const report = parseP2P({
+      code:551, id, issue:{type,time:'2026/12/18 ' + clock},
+      earthquake:{time:'2026/12/18 21:55:00',maxScale:type === 'Destination' ? -1 : 50,
+        hypocenter:prompt ? {} : hypo},
+      points:prompt ? [...areas.values()] : detail ? stations : []
+    }, asOf);
+    if (detail) report.distribution = clock === '21:59:53'
+      ? {10:264,20:376,30:147,40:34,45:8,50:1}
+      : {10:622,20:407,30:148,40:34,45:8,50:1};
+    rememberJP(report, true);
+  }
+  rebuildJP(asOf);
+  renderCatalog('jp');
+  const publishedAt = Date.parse('2026-12-18T21:23:18+08:00');
+  showAllCN = true;
+  renderCN([{id:'CC.20261218212305.9',ts:Date.parse('2026-12-18T20:54:46+08:00'),
+    issuedAt:publishedAt,publishedAt,mag:7,lat:43.7,lon:147.75,depth:80,place:'千岛群岛',src:'CENC'}], true);
+  openDetail('jp', hokkaidoSequence[0][0], true);
+}
+
+function startLive() {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenSince = Date.now(); return; }
+    resumeFeeds(hiddenSince !== null && Date.now() - hiddenSince > WAKE_GAP);
+    hiddenSince = null;
+  });
+  window.addEventListener('online', () => resumeFeeds(true));
+  window.addEventListener('offline', goOffline);
+  window.addEventListener('pageshow', e => { if (e.persisted) resumeFeeds(true); });
+  if (navigator.onLine) resumeFeeds(true);
+  else goOffline();
+
+  // The clock only paints the countdown. Each completed CN request schedules its successor.
+  setInterval(() => {
+    const now = Date.now();
+    if (!document.hidden && now - lastTick > WAKE_GAP) resumeFeeds(true);
+    lastTick = now;
+    if (cnNextAt) byId('cd').textContent = `${Math.max(0, Math.ceil((cnNextAt - now) / 1000))}s`;
+  }, 1000);
+
+  setInterval(() => {
+    const cutoff = Date.now() - DAY;
+    for (const [id,versions] of cnVersions) if (versions.at(-1).ts < cutoff) cnVersions.delete(id);
+    if ([...jpReports.values()].some(r => r.ts < cutoff)) {
+      rebuildJP();
+      renderCatalog('jp');
+    }
+    const expired = [...events.cn.values()].filter(item => item.ts < cutoff);
+    if (expired.length) {
+      expired.forEach(item => events.cn.delete(item.id));
+      cnSignature = null;
+      renderCatalog('cn');
+    }
+    refreshAges();
+  }, 20_000);
+  setInterval(() => {
+    for (const region of ['jp','cn']) drawActivity(region, visibleItems(region));
+    if (chronological) drawActivity('all', [...visibleItems('jp'), ...visibleItems('cn')]);
+  }, 60_000);
+}
+
+if (exampleMode) showExample();
+else startLive();
 </script>
 </body>
 </html>
