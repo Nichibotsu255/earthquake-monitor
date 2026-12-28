@@ -55,7 +55,7 @@ function makePage(withMap = false, now = start, search = '', storage = new Map()
   elements.get('main').append = () => {};
   const windowEvents = new EventTarget();
   const scope = {
-    document, location:{search,pathname:'/earthquake-monitor.html'}, navigator:{onLine:true}, CSS:{escape:String}, WebSocket:Socket, AbortController, TextDecoder,
+    document, location:{search,pathname:'/earthquake-monitor.html'}, navigator:{onLine:true}, CSS:{escape:String}, WebSocket:Socket, AbortController, TextDecoder, Blob,
     Date:class extends Date {
       constructor(...args) { super(...(args.length ? args : [now])); }
       static now() { return now; }
@@ -1465,4 +1465,521 @@ test('USGS numeric formatting suppresses source float tails without changing dep
   assert.equal(p.run('depthText(undefined)'),'深度待报');
   assert.equal(p.run('depthText(0)'),'深度 0 km');
   assert.equal(p.run('displayNumber(121.12999999999999,5)'),121.13);
+});
+
+test('study plot handles empty, missing, negative, singleton and dateline values', () => {
+  const p = makePage(), box = p.elements.get('study-plot');
+  p.run("renderStudyPlot([], 'mag')");
+  assert.match(box.innerHTML,/没有符合/);
+  p.run(`
+    const a = {id:'a',src:'USGS',ts:Date.now(),lat:0,lon:179.9,mag:0,depth:-1,place:'<img>'};
+    const b = {...a,id:'b',lon:-179.9,depth:999,mag:null};
+    renderStudyPlot([a,b],'mag');
+  `);
+  assert.equal(p.run('studyPlotPoints.size'),1);
+  assert.match(box.innerHTML,/cx="164.00"/);
+  assert.doesNotMatch(box.innerHTML,/NaN|Infinity|<img/);
+  p.run("renderStudyPlot([a,b],'depth')");
+  assert.ok(p.run("studyPlotPoints.get('a').y < studyPlotPoints.get('b').y"));
+  p.run("renderStudyPlot([a,b],'distance',null)");
+  assert.match(box.innerHTML,/参照震中/);
+  p.run("renderStudyPlot([a,b,{...a,id:'c',depth:null}],'distance',a)");
+  assert.equal(p.run('studyPlotPoints.size'),2);
+  assert.equal(p.run("Math.round(studyPlotPoints.get('b').u)"),22);
+});
+
+test('study plot cycles overlapping hits, uses text-only previews and moves the playhead without rebuilding', () => {
+  const p = makePage(), box = p.elements.get('study-plot');
+  const svg = {getBoundingClientRect:()=>({left:0,top:0,width:300,height:184})};
+  const ring = {style:{}, setAttribute(k,v){this[k]=v;}}, note = {};
+  box.querySelector = s => s==='svg' ? svg : s==='.plot-readout' ? note : ring;
+  p.run(`
+    const row = {id:'a',src:'USGS',ts:Date.now(),place:'<img>',mag:3,depth:0};
+    const picks = [];
+    onStudyPoint = id => picks.push(id);
+    renderStudyPlot([row,{...row,id:'b'}],'mag');
+  `);
+  const before = box.innerHTML;
+  p.run('highlightStudyPlot(row)');
+  assert.equal(ring.transform,'translate(164 90)');
+  assert.equal(box.innerHTML,before);
+  const tap = {clientX:164,clientY:90};
+  svg.onclick(tap);
+  svg.onclick(tap);
+  assert.equal(p.run("picks.join()"),'a,b');
+  assert.match(note.textContent,/<img>/);
+  p.run('highlightStudyPlot(null)');
+  assert.equal(ring.style.display,'none');
+});
+
+test('historical USGS query includes both UTC dates and validates a complete circle', () => {
+  const {run} = makePage(false);
+  const query = opts => run('buildStudyURL(' + JSON.stringify({from:'2024-02-29',to:'2024-02-29',minMag:4.5,...opts}) + ')');
+  const global = new URL(query());
+  assert.equal(global.searchParams.get('starttime'), '2024-02-29T00:00:00.000Z');
+  assert.equal(global.searchParams.get('endtime'), '2024-02-29T23:59:59.999Z');
+  assert.equal(global.searchParams.get('limit'), '2001');
+  assert.equal(global.searchParams.has('latitude'), false);
+  assert.match(query({lat:0,lon:'-180',radius:130}), /latitude=0&longitude=-180&maxradiuskm=130/);
+  assert.match(query({from:'1900-01-01',to:'1900-12-31'}), /1900-01-01/);
+  for (const opts of [{from:'1900-02-29'}, {from:'2024-03-01'}, {to:'2024-02-30'}, {minMag:''},
+    {lat:0}, {lat:91,lon:0,radius:1}, {lat:0,lon:181,radius:1}, {lat:0,lon:0,radius:0}])
+    assert.throws(() => query(opts));
+});
+
+test('historical USGS accepts pre-epoch quakes, distinct revision times, lower magnitudes and withdrawals', () => {
+  const {run} = makePage(false);
+  const parse = (...rows) => run('parseStudyUSGS(' + JSON.stringify(usgsFeed(...rows)) + ')');
+  const time = Date.UTC(1900,0,1);
+  const old = usgsFeature('first', {time, updated:time + 1, mag:2});
+  const newer = usgsFeature('first', {time, updated:time + 2, mag:2.2, magType:'ml'});
+  const removed = usgsFeature('first', {time, updated:time + 3, status:'deleted'});
+  for (const rows of [[old,newer], [newer,old]]) {
+    const items = parse(...rows);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].ts, time);
+    assert.equal(items[0].mag, 2.2);
+    assert.equal(items[0].magType, 'ml');
+    assert.equal(items[0].publishedAt, null);
+    assert.equal(parse(removed,...rows).length, 0);
+  }
+});
+
+test('historical USGS accepts an empty FDSN response and rejects partial or oversized data before deduplication', () => {
+  const {run} = makePage(false);
+  const parse = raw => run('parseStudyUSGS(' + JSON.stringify(raw) + ')');
+  const empty = {type:'FeatureCollection', metadata:{status:200,limit:2001,offset:1}, features:[]};
+  assert.equal(parse(empty).length, 0);
+  for (const raw of [null,{},usgsFeed(null),usgsFeed(usgsFeature('x', {}, [180,91,1])),
+    {...empty,metadata:{count:1}}, {...empty,metadata:{status:500}}, {...empty,metadata:{offset:2}},
+    {...empty,metadata:{limit:1},features:[usgsFeature('x')]}]) assert.throws(() => parse(raw));
+  const feature = JSON.stringify(usgsFeature('one'));
+  const count = n => run('parseStudyUSGS({type:"FeatureCollection",features:Array.from({length:' + n + '},(_,i)=>({...'+feature+',id:"us"+i}))}).length');
+  assert.equal(count(2000), 2000);
+  assert.throws(() => count(2001), /2000/);
+});
+
+test('研究存档仅保留同源震源字段，支持历史时标和独立震度', () => {
+  const {make,read} = makePage(false).run('({make:makeStudyPack,read:readStudyPack})');
+  const first = {id:'us-1',src:'USGS',ts:Date.UTC(1900,0,1),lat:23.1245,lon:121.43,mag:4.28,
+    magType:'mww',place:'花莲',depth:-1.25,updatedAt:start,points:[{}],url:'javascript:bad',prefs:{},versions:[]};
+  const pack = make([{...first,id:'us2',ts:0},first],' 测试 ');
+  assert.deepEqual(Object.keys(pack).sort(),['format','rows','savedAt','source','title','version']);
+  assert.equal(pack.rows[0].id,'us-1');
+  assert.doesNotMatch(JSON.stringify(pack),/points|prefs|versions|url/);
+  pack.rows[0].url = 'javascript:bad';
+  const out = read(JSON.parse(JSON.stringify({...pack,prefs:{},soundOn:true})));
+  assert.equal(out.rows[0].url,'https://earthquake.usgs.gov/earthquakes/eventpage/us-1');
+  assert.equal(out.rows[0].issuedAt,null);
+  assert.equal(out.rows[0].depth,-1.25);
+  assert.equal(out.rows[0].magType,'mww');
+  assert.equal(out.prefs,undefined);
+  assert.equal(out.soundOn,undefined);
+  for(const extra of [{src:'CWA',cwaIntensity:'6強',reportNo:'012'}, {src:'JMA',intScale:46}, {src:'CENC',issueType:'正式测定'}]) {
+    const row = read(make([{...first,...extra}],'震源')).rows[0];
+    for(const key in extra) assert.equal(row[key],extra[key]);
+    assert.equal(row.url,undefined);
+  }
+  for(const bad of [{src:'CWA'},{id:'a/../b'},{id:'us2'},{lat:NaN},{lon:-181},{depth:Infinity},{mag:null},
+    {ts:start+1},{ts:first.ts-1},{issuedAt:'123'},{updatedAt:start+1},{publishedAt:NaN},{intScale:10},
+    {cwaIntensity:'6強'},{place:'<b>危险</b>'},{magType:{}},{issueType:'a\u202eb'}])
+    assert.throws(()=>read({...pack,rows:[{...first,...bad},pack.rows[1]]}));
+  for(const bad of [{format:'other'},{version:2},{title:'\0'},{savedAt:start+1},{rows:[]},{rows:[null]}])
+    assert.throws(()=>read({...pack,...bad}));
+  const many = Array.from({length:2000},(_,i)=>({...first,id:'x'+i}));
+  assert.equal(read(make(many,'边界')).rows.length,2000);
+  assert.throws(()=>make([...many, first],'过量'));
+});
+
+function studyPage(withMap=true) {
+  return makePage(withMap,Date.parse('2026-12-28T04:00:00Z'),'?study=hualien');
+}
+const visibleStudyMarkers = p => p.run('[...markers[archiveRegion].values()].filter(m=>m.visible).length');
+
+test('Hualien study reproduces the agency window, strongest event, and 35-row filtered subset', () => {
+  const p = studyPage();
+  assert.equal(p.us().length + p.sockets.length + p.jp().length + p.cn().length,0);
+  assert.equal(p.run('archiveRows.length'),86);
+  assert.equal(p.run('new Set(archiveRows.map(r=>r.id)).size'),86);
+  assert.equal(p.run('studyOrigin.id'),'us7000m9g4');
+  assert.equal(p.run('studyOrigin.mag'),7.4);
+  assert.equal(p.run('archiveRows.every(r => r.mag >= 4.5 && r.ts >= Date.UTC(2024,3,2) && r.ts < Date.UTC(2024,3,9) && distanceKm(r,{lat:23.8,lon:121.6}) <= 130.1)'),true);
+  assert.equal(p.elements.get('study-median').textContent,'26.2 km');
+  assert.equal(visibleStudyMarkers(p),86);
+  setField(p,'study-radius',50);
+  setField(p,'study-window',24);
+  setField(p,'study-depth','shallow');
+  assert.equal(p.run('archiveRows.length'),35);
+  assert.equal(p.run('studyPlotPoints.size'),35);
+  assert.equal(p.run('archiveRows.every(r=>r.depth<30 && r.ts>studyOrigin.ts && r.ts<=studyOrigin.ts+DAY && distanceKm(r,studyOrigin)<=50)'),true);
+  assert.equal(visibleStudyMarkers(p),35);
+  assert.ok(p.elements.get('study-origin').disabled);
+  assert.equal(p.elements.get('study-count').textContent,35);
+  click(p,'study-clear');
+  assert.equal(visibleStudyMarkers(p),86);
+  assert.equal(p.run('chimes'),0);
+});
+
+test('study windows exclude equal timestamps, include outer boundaries and handle absent depths', () => {
+  const p = studyPage(false);
+  const run = p.run;
+  run('const sRef = studyOrigin');
+  setField(p,'study-window','before');
+  assert.equal(run('archiveRows.length'),0);
+  assert.equal(run('studyFilter({...sRef,ts:sRef.ts-DAY})'),true);
+  assert.equal(run('studyFilter({...sRef,ts:sRef.ts-DAY-1})'),false);
+  assert.equal(run('studyFilter(sRef)'),false);
+  setField(p,'study-window',1);
+  assert.equal(run('studyFilter({...sRef,ts:sRef.ts+3600000})'),true);
+  assert.equal(run('studyFilter({...sRef,ts:sRef.ts+3600001})'),false);
+  assert.equal(run('studyFilter(sRef)'),false);
+  setField(p,'study-window','');
+  for (const [bucket,checks] of [['shallow',[true,true,false,false,false]],['mid',[false,false,true,false,false]],
+    ['deep',[false,false,false,true,false]],['unknown',[false,false,false,false,true]]]) {
+    setField(p,'study-depth',bucket);
+    assert.deepEqual([...run('[-1,29.9,30,70,null].map(depth=>studyFilter({...sRef,depth}))')],checks);
+  }
+  assert.equal(run('studyStats([{depth:1},{depth:null},{depth:3}]).median'),2);
+  assert.equal(run('studyStats([{depth:null}]).median'),null);
+  assert.equal(run('studyStats([]).strongest'),null);
+});
+
+test('study point selection synchronizes detail, reference, markers, layer changes and plot mode', () => {
+  const p = studyPage();
+  click(p,'plot-distance');
+  assert.match(p.elements.get('study-plot').innerHTML,/距参照震中/);
+  p.run('onStudyPoint(archiveRows[4].id)');
+  assert.equal(p.run('selectedSnapshot() === archiveCurrent()'),true);
+  assert.equal(visibleStudyMarkers(p),5);
+  assert.equal(p.elements.get('timeline').hidden,true);
+  assert.doesNotMatch(p.elements.get('detail-times').textContent,/本页接收|Invalid|NaN/);
+  click(p,'detail-origin');
+  assert.equal(p.run('selected'),null);
+  assert.equal(p.run('studyOrigin === archiveRows[4]'),true);
+  assert.equal(p.run('studyPlotPoints.get(studyOrigin.id).u'),0);
+  setField(p,'layer-epicenters',false);
+  click(p,'archive-next');
+  assert.equal(visibleStudyMarkers(p),0);
+  setField(p,'layer-epicenters',true);
+  assert.equal(visibleStudyMarkers(p),6);
+  click(p,'archive-prev');
+  assert.equal(visibleStudyMarkers(p),5);
+  click(p,'sample-cwa');
+  assert.equal(p.run('events.us.size+markers.us.size'),0);
+  assert.equal(visibleStudyMarkers(p),15);
+  assert.equal(p.run('studyOrigin.src'),'CWA');
+});
+
+test('study elapsed-time mode uses a 60s source interval, pauses and changes speed without restarting', () => {
+  const p = studyPage();
+  p.run('installStudy([0,1000,7500,10000].map((t,i)=>({...studyOrigin,id:"tick"+i,ts:1000000+t})),"计时")');
+  setField(p,'study-timing','elapsed');
+  click(p,'archive-play');
+  p.advance(5999);
+  assert.equal(visibleStudyMarkers(p),1);
+  p.advance(1);
+  assert.equal(visibleStudyMarkers(p),2);
+  p.advance(3000);
+  click(p,'archive-play');
+  p.advance(100000);
+  assert.equal(p.run('archivePosition'),2);
+  click(p,'archive-play');
+  setField(p,'study-speed',1250);
+  assert.equal(p.run('archiveTimer !== null'),true);
+  p.advance(17999);
+  assert.equal(p.run('archivePosition'),2);
+  p.advance(1);
+  assert.equal(visibleStudyMarkers(p),3);
+  p.advance(7500);
+  assert.equal(visibleStudyMarkers(p),4);
+  assert.equal(p.run('archiveTimer'),null);
+  assert.equal(p.run('chimes'),0);
+});
+
+test('elapsed study seeks never reveal future earthquakes and a zero-span set falls back to steps', () => {
+  const p = studyPage();
+  p.run('installStudy([10,10,20,30].map((ts,i)=>({...studyOrigin,id:"x"+i,ts})),"同时")');
+  setField(p,'study-timing','elapsed');
+  setField(p,'archive-slider',49999,'input');
+  assert.equal(visibleStudyMarkers(p),2);
+  setField(p,'archive-slider',50000,'input');
+  assert.equal(visibleStudyMarkers(p),3);
+  p.run('installStudy(archiveRows.slice(0,2),"同秒")');
+  assert.equal(p.run('byElapsedTime()'),false);
+  click(p,'archive-play');
+  p.advance(2500);
+  assert.equal(p.run('archivePosition'),2);
+  assert.equal(p.run('archiveTimer'),null);
+});
+
+test('study queries reject late responses, maintain the previous catalog on timeout or empty results', async () => {
+  const p = studyPage();
+  click(p,'study-load');
+  click(p,'study-tab-query');
+  p.run('queryStudy()');
+  assert.match(p.us()[0].url,/maxradiuskm=130/);
+  click(p,'query-cancel');
+  assert.ok(p.us()[0].signal.aborted);
+  p.us()[0].reply(usgsFeed(usgsFeature('late')));
+  await flush();
+  assert.equal(p.run('events.us.size'),86);
+  p.run('queryStudy()');
+  p.us()[1].reply(usgsFeed());
+  await flush();
+  assert.match(p.elements.get('study-response').textContent,/原目录已保留/);
+  p.run('queryStudy()');
+  p.advance(15_000);
+  await flush();
+  assert.match(p.elements.get('study-response').textContent,/超时/);
+  assert.equal(p.run('events.us.size'),86);
+  setField(p,'query-area','world');
+  p.run('queryStudy()');
+  assert.doesNotMatch(p.us()[3].url,/latitude|radius/);
+  p.us()[3].reply(usgsFeed(usgsFeature('new1')));
+  await flush();
+  assert.equal(p.run('archiveRows[0].id'),'new1');
+  assert.equal(p.run('archiveRows.length'),1);
+  assert.equal(p.elements.get('study-dialog').open,false);
+  assert.equal(p.run('chimes'),0);
+});
+
+test('capture in the live view freezes visible rows and isolates JMA and CENC from later updates', async () => {
+  const p = await boot(true);
+  p.sockets[0].message(bulletin('pending',{points:[area]}));
+  p.sockets[0].message(bulletin('located',{hypo,ts:start-120000}));
+  click(p,'capture-study');
+  assert.equal(p.run('captureGroups.get("JMA").rows.length'),1);
+  assert.equal(p.run('captureGroups.get("JMA").omitted'),1);
+  p.sockets[0].message(bulletin('newer',{hypo,ts:start-60000}));
+  assert.equal(p.run('captureGroups.get("JMA").rows.length'),1);
+  for (const src of ['JMA','CENC']) {
+    setField(p,'study-source',src);
+    const pack = p.run('makeStudyPack(captureGroups.get(byId("study-source").value).rows, "测试")');
+    assert.equal(pack.source,src);
+    assert.equal(pack.rows.length,1);
+    assert.ok(!('points' in pack.rows[0]));
+    const q = studyPage();
+    await q.run('importArchive')({name:'sample.json', arrayBuffer:async()=>Buffer.from(JSON.stringify(pack))});
+    q.run('onStudyPoint(archiveCurrent().id)');
+    assert.equal(q.run('selectedSnapshot().src'),src);
+    assert.equal(q.elements.get('timeline').hidden,true);
+    assert.equal(q.run('chimes'),0);
+  }
+});
+
+test('exported browser Blobs round-trip through the JSON file parser, CSV escapes formulas, ISO dates use UTC', async () => {
+  const p = studyPage(false);
+  setField(p,'study-radius',50);
+  setField(p,'study-window',24);
+  setField(p,'study-depth','shallow');
+  click(p,'capture-study');
+  const blobs = [], downloads = [], revoked = [];
+  p.run('window').URL = {createObjectURL(b) {blobs.push(b); return 'blob:test'+blobs.length;},
+    revokeObjectURL(url) {revoked.push(url);}};
+  p.document.createElement = tag => ({tag,click(){downloads.push(this.download);},remove(){}});
+  p.document.body.append = () => {};
+  click(p,'study-json');
+  click(p,'study-csv');
+  assert.equal(blobs.length,2);
+  assert.match(downloads[0],/^EQ-USGS-.*\.json$/);
+  assert.match(downloads[1],/\.csv$/);
+  const pack = JSON.parse(await blobs[0].text());
+  const csv = await blobs[1].text();
+  assert.equal(pack.rows.length,35);
+  assert.equal(csv.trim().split('\r\n').length,36);
+  assert.ok(csv.includes(new Date(pack.rows[0].ts).toISOString()));
+  const inject = p.run('studyCSV')({rows:[{place:'  =TEST("A,B")',depth:-1}]});
+  assert.ok(inject.includes('"\'  =TEST(""A,B"")"'));
+  assert.match(inject,/,-1,/);
+  const q = studyPage();
+  await q.run('importArchive')({name:downloads[0],arrayBuffer:()=>blobs[0].arrayBuffer()});
+  assert.equal(q.run('archiveRows.length'),35);
+  assert.deepEqual([...q.run('archiveRows.map(r=>r.id)')],pack.rows.map(r=>r.id));
+  p.advance(30000);
+  assert.deepEqual(revoked,['blob:test1','blob:test2']);
+});
+
+test('study file and database failures keep the current directory, and large imports are bounded', async () => {
+  const p = studyPage();
+  click(p,'capture-study');
+  await p.run('saveStudy("local")');
+  assert.match(p.elements.get('study-response').textContent,/存储权限/);
+  const read = p.run('importArchive');
+  const rows = p.run('hualienSequence()');
+  const pack = p.run('makeStudyPack')(rows,'文件');
+  pack.rows[0].mag = 100;
+  await read({name:'bad.json',arrayBuffer:async()=>Buffer.from(JSON.stringify(pack))});
+  assert.match(p.elements.get('archive-error').textContent,/震级/);
+  await read({name:'big.csv',size:6*1024*1024});
+  assert.match(p.elements.get('archive-error').textContent,/5 MB/);
+  assert.equal(p.run('archiveRows.length'),86);
+  const q = makePage(false,start,'?study=local-123');
+  await flush();
+  assert.equal(q.run('archiveRows.length'),86);
+  assert.match(q.elements.get('archive-error').textContent,/存储/);
+});
+
+test('delayed map attaches to the current study step with no new requests, including after switching sources', () => {
+  const p = studyPage(false), ready = makePage(true);
+  click(p,'sample-cwa');
+  setField(p,'archive-slider',4,'input');
+  p.run('window').L = ready.run('L');
+  p.run('attachLateMap()');
+  assert.equal(visibleStudyMarkers(p),4);
+  assert.equal(p.run('markers.us.size'),0);
+  assert.equal(p.run('archivePosition'),4);
+  assert.equal(p.us().length+p.jp().length+p.cn().length+p.sockets.length,0);
+});
+
+test('offline Leaflet and Natural Earth coastline are complete and geographically aligned', () => {
+  assert.doesNotMatch(html,/<script\b[^>]*\bsrc=|<link\b[^>]*\brel=["']stylesheet/i);
+  const source = html.match(/<script data-library="leaflet">([\s\S]*?)<\/script>/)[1];
+  new vm.Script(source);
+  assert.match(source,/1\.9\.4/);
+  const [,meta,payload] = html.match(/id="local-land" data-transform='([^']+)'>([\s\S]*?)<\/script>/);
+  const bytes = Buffer.from(payload,'base64').toString('latin1');
+  const decode = makePage().run('decodeCoastline'), rings = [];
+  decode(bytes,JSON.parse(meta),ring => rings.push(ring));
+  assert.equal(rings.length,1421);
+  assert.equal(rings.reduce((sum,ring) => sum+ring.length/2,0),59208);
+  assert.ok(rings.every(ring => ring.every(v => v >= -1e-7 && v <= 1.0000001)));
+  assert.throws(() => decode(bytes.slice(0,-1),JSON.parse(meta),() => {}),/Invalid/);
+  const isLand = (lon,lat) => {
+    const x = (lon+180)/360, y = .5-Math.asinh(Math.tan(lat*Math.PI/180))/(2*Math.PI);
+    let land = false;
+    for (const ring of rings) {
+      for (let i = 0,j = ring.length-2; i < ring.length; j = i,i+=2) {
+        if ((ring[i+1]>y) !== (ring[j+1]>y) &&
+            x < (ring[j]-ring[i])*(y-ring[i+1])/(ring[j+1]-ring[i+1])+ring[i]) land = !land;
+      }
+    }
+    return land;
+  };
+  assert.equal(isLand(121.5,23.85),true);
+  assert.equal(isLand(122,23.85),false);
+  assert.equal(isLand(142.4,43.65),true);
+  assert.equal(isLand(147,43.7),false);
+});
+
+test('stalled map resources expire, retries reuse only successful or still pending downloads', async () => {
+  const p = studyPage(), nodes = [];
+  p.document.createElement = type => ({type,remove(){this.removed = true;}});
+  p.document.head = {append:node => nodes.push(node)};
+  const get = () => p.run('loadMapResource("test.css",true)');
+  const stalled = get();
+  assert.equal(get(),stalled);
+  p.advance(15001);
+  await assert.rejects(stalled,/unavailable/);
+  assert.equal(nodes[0].removed,true);
+  const retry = get();
+  assert.equal(nodes.length,2);
+  assert.equal(nodes[1].rel,'stylesheet');
+  nodes[1].onload();
+  await retry;
+  assert.equal(get(),retry);
+});
+
+test('simple map mode, stale loads and WebGL context loss preserve the current sequence', async () => {
+  const p = studyPage(), w = p.run('window'), layers = new Set(), canvas = new EventTarget();
+  const fakeLayer = () => ({
+    addTo(){layers.add(this); return this;},remove(){layers.delete(this);}
+  });
+  const local = fakeLayer(), vector = fakeLayer(), container = {style:{}};
+  p.document.createElement = () => { throw new Error('unexpected external load'); };
+  w.WebGL2RenderingContext = class {};
+  p.run('map').hasLayer = layer => layers.has(layer);
+  w.localLandLayer = () => local;
+  const gl = {getCanvas:() => canvas, getContainer:() => container, on(){},
+    once(name,handler){if (name === 'load') handler();}};
+  vector.getMaplibreMap = () => gl;
+  w.L.maplibreGL = () => vector;
+  let finish, calls = 0;
+  w.vectorLibrary = () => {calls++; return new Promise(resolve => {finish = resolve;});};
+  setField(p,'study-radius',50);
+  p.run('seekArchive(12)');
+  await p.run('prefs.onlineMap = false; updateBasemap()');
+  assert.equal(calls,0);
+  assert.ok(layers.has(local));
+  const slow = p.run('prefs.onlineMap = true; updateBasemap()');
+  assert.equal(calls,1);
+  await p.run('prefs.onlineMap = false; updateBasemap()');
+  finish();
+  await slow;
+  assert.equal(p.run('baseKind'),'simple');
+  assert.ok(!layers.has(vector));
+  const retry = p.run('prefs.onlineMap = true; updateBasemap()');
+  finish();
+  await retry;
+  assert.equal(p.run('baseKind'),'vector');
+  assert.ok(layers.has(vector) && !layers.has(local));
+  canvas.dispatchEvent(new Event('webglcontextlost'));
+  assert.ok(layers.has(local) && !layers.has(vector));
+  assert.equal(p.run('baseKind'),'simple');
+  assert.equal(p.elements.get('retry-map').hidden,false);
+  assert.equal(p.run('archivePosition'),12);
+  assert.equal(visibleStudyMarkers(p),12);
+  assert.equal(p.run('archiveRows.length'),79);
+});
+
+test('temporary studies do not masquerade as samples and only whole-catalog saves change their link', async () => {
+  const p = studyPage(false), w = p.run('window');
+  w.history = {replaceState(_,title,url){w.location.search = url;}};
+  const saved = [];
+  w.studyDB = async (action,pack) => {
+    assert.equal(action,'add');
+    return saved.push(pack);
+  };
+  p.run('installStudy(hualienSequence(),"测试目录")');
+  assert.equal(w.location.search,'?study=temporary');
+  setField(p,'study-radius',50);
+  click(p,'capture-study');
+  await p.run('saveStudy("local")');
+  assert.equal(saved[0].rows.length,79);
+  assert.equal(w.location.search,'?study=temporary');
+  assert.equal(p.elements.get('study-saved-link').href,'?study=local-1');
+  click(p,'study-close');
+  click(p,'study-clear');
+  click(p,'capture-study');
+  p.elements.get('study-name').value = '全量';
+  await p.run('saveStudy("local")');
+  assert.equal(saved[1].rows.length,86);
+  assert.equal(w.location.search,'?study=local-2');
+  assert.equal(p.elements.get('archive-name').textContent,'全量');
+  const q = makePage(false,start,'?study=temporary');
+  assert.match(q.elements.get('archive-error').textContent,/临时目录.*当前显示花莲样本/);
+  assert.equal(q.us().length+q.jp().length+q.cn().length+q.sockets.length,0);
+});
+
+test('2,000-event study scrubbing coalesces rapid changes and drops frames from a previous catalog', () => {
+  const p = studyPage(), slider = p.elements.get('archive-slider');
+  p.run(`
+    const frames = [];
+    requestAnimationFrame = fn => frames.push(fn);
+    const first = hualienSequence()[0];
+    installStudy(Array.from({length:2000},(_,i)=>({...first,id:'sample'+i,ts:first.ts+i*1000})),'两千条');
+  `);
+  slider.dispatchEvent(new Event('pointerdown'));
+  for (const value of [12,1500,304,1800,320.4]) setField(p,'archive-slider',value,'input');
+  assert.equal(p.run('frames.length'),1);
+  assert.equal(visibleStudyMarkers(p),2000);
+  p.run('frames.shift()()');
+  assert.equal(visibleStudyMarkers(p),320);
+  assert.equal(Number(slider.value),320.4);
+  setField(p,'archive-slider',42.9,'input');
+  slider.dispatchEvent(new Event('change'));
+  assert.equal(Number(slider.value),43);
+  assert.equal(visibleStudyMarkers(p),43);
+  setField(p,'study-timing','elapsed');
+  slider.dispatchEvent(new Event('pointerdown'));
+  setField(p,'archive-slider',25123,'input');
+  p.windowEvents.dispatchEvent(new Event('pointerup'));
+  assert.equal(Number(slider.value),25123);
+  assert.ok(Math.abs(p.run('archiveElapsed') - 60000*.25123) < .001);
+  assert.equal(visibleStudyMarkers(p),503);
+  slider.dispatchEvent(new Event('pointerdown'));
+  setField(p,'archive-slider',5000,'input');
+  click(p,'sample-cwa');
+  p.run('frames.forEach(fn=>fn())');
+  assert.equal(visibleStudyMarkers(p),15);
+  assert.equal(p.run('archivePosition'),15);
 });

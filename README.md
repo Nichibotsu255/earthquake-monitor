@@ -1,16 +1,16 @@
 # Seismic Realtime Monitor
 
-用单个 HTML 文件监看 JMA 和 CENC 地震报告，按需加入 USGS 全球目录，或回看台湾中央气象署的历史记录。支持报告修订回放、跨机构参数对照和测站定位。无需构建，实时数据和底图依赖网络。
+用一个 HTML 文件监看 JMA、CENC 和 USGS 地震目录，比较跨机构参数，查看日本测站震度，或按时间回放历史地震。内置样本、简图和存档读取可离线使用。实时报告、USGS 在线查询和详细底图需要网络。
 
 ## 运行
 
-需要 Python 3：
+在仓库根目录用 Python 3 启动预览服务。
 
 ```bash
 python3 serve.py
 ```
 
-然后打开：
+浏览器访问以下本机地址。
 
 ```text
 http://127.0.0.1:8741/earthquake-monitor.html
@@ -20,9 +20,29 @@ http://127.0.0.1:8741/earthquake-monitor.html
 
 也可以直接用浏览器打开 `earthquake-monitor.html`，但本地 HTTP 服务通常更稳定。
 
-## 先试一次历史回放
+## 历史研究
 
-点击左上角「北海道示例」，或打开 [北海道东部近海示例](earthquake-monitor.html?example=hokkaido)。该模式使用内置样本，不连接实时地震接口，不发出声音。地图仍需联网。点击「返回实时」继续监看。
+在监看页点「历史研究」，或直接打开[花莲近海七天样本](earthquake-monitor.html?study=hualien)。电脑右侧显示序列概览，窄屏点「分析」展开。历史研究不会连接实时地震接口或发出提醒。图层和播放设置只在本页生效。
+
+### 试一次筛选
+
+1. 内置样本有 86 条记录，最大震级 M7.4，已知深度的中位数为 26.2 km。默认以震级最大的记录为参照，也可以选中其他震点后点「以当前震点为参照」。
+2. 将震中距离设为「≤ 50 km」，得到 79 条。再选「之后 24 小时」和深度「＜ 30 km」，得到 35 条。前后时间窗排除参照时刻，包含另一端的边界。震中距离是地表距离，时间或空间相邻不能证明余震关系。
+3. 切换「震级」「深度」和「距离与深度」，点图上的点跳到对应事件。重复点选可切换重叠的记录。图表统计全部筛选结果，地图按回放进度累积显示震点。
+4. 点「播放」从当前进度继续，在末条会从头播放。1× 的「逐条回放」每 2.5 秒前进一条，「按时间跨度」将首末发震时间之间的间隔压缩到 60 秒，密集事件会成批出现。可选 0.5×、1×、2×、4×。所有记录同时发震时自动采用逐条回放。
+
+样本取自 [USGS ComCat 查询](https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&eventtype=earthquake&starttime=2024-04-02T00:00:00.000Z&endtime=2024-04-08T23:59:59.999Z&minmagnitude=4.5&latitude=23.8&longitude=121.6&maxradiuskm=130&orderby=time&limit=2001)，于 2026 年 12 月 27 日 UTC 获取。条件为 2024 年 4 月 2 日至 8 日 UTC、北纬 23.8° 东经 121.6° 周围 130 km、M4.5 及以上。界面显示设备本地时间，所以末日可能显示为 4 月 9 日。上游会修订目录，重新查询的结果可能不同。
+
+### 查询、导入与保存
+
+- 「换目录 → 查询 USGS」支持全球或指定圆心与半径，日期按 UTC 计算并包含首尾两天。提交时将查询条件发往 [USGS 地震目录服务](https://earthquake.usgs.gov/fdsnws/event/1/)。结果超过 2,000 条时请缩小范围。取消、无结果、响应不完整或请求失败时保留当前目录。[目录覆盖](https://earthquake.usgs.gov/data/comcat/availability.php)随地区、年代和震级变化。
+- 「换目录 → 打开 → 从文件导入」支持 EQ 存档 JSON、USGS GeoJSON、气象署中文 CSV 和地震报告 JSON。文件在浏览器内读取，单次上限 5 MB、2,000 条。导入或查询的临时目录在刷新后失效。如需保留，请在刷新前点「存档」。
+- 实时监看和历史研究页都能点「存档」。每次按打开窗口时的筛选结果，保存所选来源中同时具备震中和震级的事件。即使播放只到一半，也保存所有符合筛选条件的记录。存档保留各事件的最新震源参数，略去测站、修订历史、参照设置和提醒偏好。
+- 「存到本机」将快照写入当前浏览器的 IndexedDB。可在「换目录 → 打开」重新打开或删除。存档链接只在同一浏览器配置和站点内有效，其他设备请导出和导入 JSON。清理站点数据可能移除本机存档。CSV 为 UTF-8，时间列使用 UTC，供表格分析使用。
+
+## 北海道报告修订回放
+
+点击左上角「北海道示例」，或打开 [北海道东部近海示例](earthquake-monitor.html?example=hokkaido)。该模式使用内置样本，不连接实时地震接口，不发出声音。断网时使用内置简图。点击「返回实时」继续监看。
 
 1. 在末报点「播放」从首报开始，默认每 2.5 秒前进一报。首报只有 6 个区域和最大震度，地图暂不显示震中。
 2. 第 5 报首次公布震中、震级和深度。区域读数沿用上一报。
@@ -44,17 +64,17 @@ http://127.0.0.1:8741/earthquake-monitor.html
 
 打开[台湾回看](earthquake-monitor.html?archive=cwa)，可直接播放内置的 15 条历史记录。样本取自交通部中央气象署的[地震活動彙整](https://scweb.cwa.gov.tw/zh-tw/earthquake/data)，覆盖 2026 年 12 月 2 日至 27 日的部分记录。[资料开放宣告](https://scweb.cwa.gov.tw/zh-tw/page/intro/79)
 
-1. 可从气象署下载中文 CSV（Big5 或 UTF-8），点「导入目录」。也可导入气象署地震报告的中英文 JSON（E-A0015 或 E-A0016 的 001、002 数据集）。[官方 API 需要会员授权码](https://opendata.cwa.gov.tw/devManual/description)，本页仅作历史回看。
-2. 文件在浏览器内读取，单次最多 5 MB、2,000 条有效记录。导入失败保留当前目录。文件不会上传或写入偏好，地图仍会向底图服务请求当前视野的瓦片。
-3. 筛选震级或地名后，点「播放」或拖动进度条，地图会按发震顺序累积显示震点。每条停留时间在回看设置中调整。回看不连接实时地震接口，不响铃，也不覆盖实时偏好。
-4. CSV 中未标时区的时间按 UTC+8 读取，页面显示设备本地时间。CSV 未提供发布时间。JSON 的有效截止时间不代替发布时间，局部观测也不用于推算最大震度。气象署震度和 JMA 震度分别展示。
+1. 可从气象署下载中文 CSV（Big5 或 UTF-8），在历史研究中点「换目录 → 打开 → 从文件导入」。也可导入气象署地震报告的中英文 JSON（E-A0015 或 E-A0016 的 001、002 数据集）。[官方 API 需要会员授权码](https://opendata.cwa.gov.tw/devManual/description)，本页仅作历史回看。
+2. 筛选震级或地名后，点「播放」或拖动进度条，地图会按发震顺序累积显示震点。可随时切换回花莲样本。
+3. CSV 中未标时区的时间按 UTC+8 读取，页面显示设备本地时间。CSV 未提供发布时间。JSON 的有效截止时间不代替发布时间，局部观测也不用于推算最大震度。气象署震度和 JMA 震度分别展示。
 
 ## 数据源与覆盖范围
 
 - [P2P 地震情報](https://github.com/p2pquake/epsp-specifications/blob/master/json-api-v2.yaml) 提供 JMA 地震信息（551）。推送连接超时后重连；推送不可用时，历史目录成功同步后每 60 秒再次补查。
 - 测站位置取自[日本气象厅震度观测点一览](https://www.data.jma.go.jp/eqev/data/bulletin/shindo.html)。单文件内置 4,361 个没有结束日期且站名唯一的测站，坐标按[度、分格式](https://www.data.jma.go.jp/eqev/data/bulletin/data/shindo/format_j.txt)换算，仅表示大致位置。站名匹配时统一全角和半角字符并去掉末尾星号。区域、推定震度和无法唯一匹配的位置只列在详情里。
 - [Wolfx](https://api.wolfx.jp/cenc_eqlist.json) 提供 CENC 目录。默认只显示和提醒北纬 15°–55°、东经 70°–140° 范围内的记录。选择「全部目录」可查看来源提供的其他地区记录。两种视图均保留近 24 小时、震级至少 1.0、有有效坐标的条目。上游返回数量有限，可能无法覆盖完整的 24 小时。
-- [Leaflet](https://leafletjs.com/) 叠加震点。主底图由 [MapLibre GL](https://github.com/maplibre/maplibre-gl-leaflet) 和 [OpenFreeMap](https://openfreemap.org/quick_start/) 提供，使用 OpenMapTiles 与 [OpenStreetMap](https://www.openstreetmap.org/copyright) 数据。主底图初始化失败时尝试载入 [Natural Earth 简版地图](https://github.com/topojson/world-atlas)。
+- 内置 [Leaflet 1.9.4](https://github.com/Leaflet/Leaflet/blob/v1.9.4/LICENSE) 和 [Natural Earth 公有领域数据](https://www.naturalearthdata.com/about/terms-of-use/)，后者由 [world-atlas](https://github.com/topojson/world-atlas) 提供 1∶5,000 万陆地轮廓。简图用于区域定位，放大后海岸线有偏差，不含地名。
+- 默认先显示简图，加载成功后切换到 [MapLibre GL](https://github.com/maplibre/maplibre-gl-leaflet) 与 [OpenFreeMap](https://openfreemap.org/quick_start/) 的在线底图，使用 OpenMapTiles 与 [OpenStreetMap](https://www.openstreetmap.org/copyright) 数据。在线底图会按当前视野请求瓦片。可在「图层」关闭「在线详细底图」，实时目录仍会照常请求。若要避免打开历史页时请求瓦片，可先在实时页关闭并保存该选项。
 
 页面使用设备本地时间。发震、来源发布、本页接收或补查是不同时间。目录同步成功仅说明本轮获取成功，不保证上游没有延迟。关闭或刷新页面后不保留本次会话的提醒记录。
 
@@ -98,7 +118,7 @@ http://127.0.0.1:8741/earthquake-monitor.html
 ### 回放与连接
 
 - 进度条连续移动，事件参数只在切报时更新。暂停后可从当前进度继续。聚焦进度条后可用方向键逐报查看，Home 和 End 跳至首报和末报。历史示例切报时保持同一视野，单独定位测站后切报会恢复概览。
-- 地图使用一张 Canvas 按震度分组绘制测站，复用投影结果和提示框。拖动时每个画面帧最多处理一次切报。开启系统减少动态效果时，停用进度补间和测站淡入。
+- 地图使用一张 Canvas 按震度分组绘制测站，复用投影结果和提示框。拖动进度条时，每帧最多更新一次地图和列表。开启系统减少动态效果时，停用进度补间和测站淡入。
 - 最近发布反映事件报告的时间。日本推送延迟按来源发布时间到本页收到新报的时间差计算，受设备时钟影响。目录请求耗时单独计算。推送保持连接但连续 5 分钟没有消息时，页面定期静默补查。无新地震本身不作为断线依据。
 
 ## 回归测试
@@ -115,6 +135,21 @@ node --test tests/monitor.test.cjs
 
 ```bash
 node tools/update-stations.cjs /path/to/code_p.dat
+node --test tests/monitor.test.cjs
+```
+
+## 重建离线简图
+
+普通使用无需下载依赖。要重建内置资源，在仓库根目录运行以下命令。脚本核对四个输入文件的 SHA-256，保留 Leaflet 许可原文，移除未使用的外部图标引用，并将海岸线坐标压缩进 HTML。
+
+```bash
+work="$(mktemp -d)"
+curl -fL https://registry.npmjs.org/leaflet/-/leaflet-1.9.4.tgz -o "$work/leaflet.tgz"
+tar -xOf "$work/leaflet.tgz" package/dist/leaflet.js > "$work/leaflet.js"
+tar -xOf "$work/leaflet.tgz" package/dist/leaflet.css > "$work/leaflet.css"
+tar -xOf "$work/leaflet.tgz" package/LICENSE > "$work/LICENSE"
+curl -fL https://unpkg.com/world-atlas@2.0.2/land-50m.json -o "$work/land-50m.json"
+node tools/update-offline-map.cjs "$work"
 node --test tests/monitor.test.cjs
 ```
 
