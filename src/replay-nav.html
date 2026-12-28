@@ -1,0 +1,32 @@
+<section id="tm-nav" hidden aria-label="回放范围">
+  <div id="tm-bar">
+    <div id="tm-modes" role="group" aria-label="回放数据">
+      <button id="tm-local" type="button">本机采集</button>
+      <button id="tm-sample" type="button">北海道示例</button>
+    </div>
+    <button id="tm-status" type="button" aria-haspopup="dialog">采集状态</button>
+    <div id="tm-picker">
+      <input type="datetime-local" step="1" aria-label="定位到本地时间" id="tm-date">
+      <select id="tm-span" aria-label="时间轴跨度">
+        <option value="15">15 分钟</option><option value="60" selected>1 小时</option>
+        <option value="360">6 小时</option><option value="1440">24 小时</option>
+      </select>
+      <button id="tm-jump" type="button">定位</button>
+      <button id="tm-recent" type="button">最新</button>
+    </div>
+    <span id="tm-basis"></span>
+  </div>
+  <div id="tm-notice" hidden><span id="tm-message" role="status"></span>
+    <a id="tm-server-link" href="http://127.0.0.1:8742/?replay=1" hidden>打开本机服务 ↗</a>
+  </div>
+</section>
+<dialog id="tm-service" aria-labelledby="tm-service-name">
+  <div class="study-line"><h2 id="tm-service-name">本机采集状态</h2>
+    <button type="button" id="tm-close" aria-label="关闭采集状态">✕</button>
+  </div>
+  <p id="tm-info" role="status"></p>
+  <div id="tm-feeds"></div>
+  <p>每个来源独立采集。网络中断和设备休眠可能造成缺口。恢复后只补查上游仍提供的记录。</p>
+  <p>数据保存在本机的 SQLite 数据库，关闭网页不影响运行中的服务。单文件模式可使用北海道示例。</p>
+  <button id="tm-check" type="button">刷新状态</button>
+</dialog>

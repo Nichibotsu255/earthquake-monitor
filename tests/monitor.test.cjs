@@ -87,6 +87,7 @@ function makePage(withMap = false, now = start, search = '', storage = new Map()
       now += ms;
       for (const task of timers.values()) task.at = Math.max(task.at, now);
     },
+    local:() => requests.filter(r => r.url.startsWith('/api/v1/')),
     us:() => requests.filter(r => r.url.includes('usgs.gov')),
     cn:() => requests.filter(r => r.url.includes('wolfx')),
     jp:() => requests.filter(r => r.url.includes('p2pquake'))};
@@ -1982,4 +1983,152 @@ test('2,000-event study scrubbing coalesces rapid changes and drops frames from 
   p.run('frames.forEach(fn=>fn())');
   assert.equal(visibleStudyMarkers(p),15);
   assert.equal(p.run('archivePosition'),15);
+});
+
+test('historical clock reveals only reports known now, including after a detail was opened and rewound',()=>{
+  const p=makePage(true,start,'?replay=sample');
+  const jump=n=>p.run('setHistoryCursor(historyClock.ticks['+(n-1)+'] || historyClock.from)');
+  assert.equal(p.run('events.jp.size'),1);
+  assert.equal(p.run('markers.jp.size'),1);
+  assert.equal(p.run('events.cn.size'),0);
+  jump(4);
+  assert.equal(p.run('markers.jp.size'),0);
+  assert.doesNotMatch(p.elements.get('tm-sequence').innerHTML,/震源信息|测站|CENC/);
+  jump(7);
+  assert.equal(p.run('plotted.length'),830);
+  jump(8);
+  assert.equal(p.run('plotted.length'),1220);
+  p.run('openDetail("jp",[...events.jp.keys()][0],false)');
+  click(p,'tm-prev');
+  assert.equal(p.run('plotted.length'),830);
+  assert.match(p.elements.get('report-step').textContent,/7 \/ 7/);
+  jump(2);
+  assert.equal(p.elements.get('stat-mag').textContent,'待报');
+  assert.equal(p.run('plotted.length'),0);
+  assert.equal(p.run('markers.jp.size'),0);
+  jump(9);
+  assert.equal(p.run('events.cn.size'),1);
+  jump(0);
+  assert.equal(p.run('events.cn.size+events.jp.size'),0);
+  assert.equal(p.run('selected'),null);
+  assert.equal(p.elements.get('tm-sequence').innerHTML,'');
+  assert.equal(p.us().length+p.jp().length+p.cn().length+p.local().length+p.sockets.length,0);
+  assert.equal(p.run('chimes'),0);
+});
+
+test('history speed, keyboard, layer changes and background pauses never run live transports or save preferences',()=>{
+  const storage=new Map(),p=makePage(true,start,'?replay=sample',storage);
+  const slider=p.elements.get('tm-slider');
+  const key=key=>slider.dispatchEvent(Object.assign(new Event('keydown'),{key}));
+  key('Home');
+  const origin=p.run('historyClock.cursor');
+  click(p,'tm-play');
+  p.advance(1000);
+  assert.equal(p.run('historyClock.cursor'),origin+60000);
+  setField(p,'tm-rate',10);
+  p.advance(1000);
+  assert.equal(p.run('historyClock.cursor'),origin+70000);
+  p.document.hidden=true;
+  p.document.dispatchEvent(new Event('visibilitychange'));
+  p.advance(10000);
+  assert.equal(p.run('historyClock.cursor'),origin+70000);
+  assert.equal(p.run('historyClock.timer'),null);
+  p.document.hidden=false;
+  key('End');
+  assert.equal(p.run('events.cn.size'),1);
+  key('ArrowLeft');
+  assert.equal(p.run('plotted.length'),1220);
+  setField(p,'layer-stations',false);
+  assert.equal(p.run('plotted.length'),0);
+  setField(p,'layer-stations',true);
+  assert.equal(p.run('plotted.length'),1220);
+  setField(p,'filter-source','USGS');
+  assert.equal(p.run('plotted.length'),0);
+  assert.equal(p.run('currentItems().length'),0);
+  assert.equal(storage.size,0);
+  assert.equal(p.us().length+p.jp().length+p.cn().length+p.local().length+p.sockets.length,0);
+});
+
+const localStatus={now:start,started:start-300000,feeds:[{source:'JMA',started:start-300000,lastOk:start,
+  period:60000,total:2,stale:false}],running:true,push:'open'};
+test('a late local window cannot replace the example after switching; endpoint errors preserve the active catalog',async()=>{
+  const p=makePage(true,start,'?replay=1');
+  assert.equal(p.local().length,1);
+  p.local()[0].reply(localStatus);
+  await flush();
+  const pending=p.local()[1];
+  assert.match(pending.url,/^\/api\/v1\/window/);
+  click(p,'tm-sample');
+  assert.equal(pending.signal.aborted,true);
+  pending.reply({rows:[]});
+  await flush();
+  assert.equal(p.run('historyClock.sample'),true);
+  const cursor=p.run('historyClock.cursor');
+  click(p,'tm-local');
+  p.advance(15001);
+  await flush();
+  assert.match(p.elements.get('tm-message').textContent,/超时.*保留/);
+  assert.equal(p.run('historyClock.cursor'),cursor);
+  assert.equal(p.run('events.jp.size'),1);
+  assert.equal(p.us().length+p.jp().length+p.cn().length+p.sockets.length,0);
+});
+
+test('real-service replay flags unknown coverage, batches equal timestamps and separates local receipt from issue time',async()=>{
+  const p=makePage(true,start,'?replay=1');
+  p.local()[0].reply(localStatus);
+  await flush();
+  const query=p.local()[1],params=new URL(query.url,'http://localhost').searchParams;
+  const from=Number(params.get('from')),to=Number(params.get('to'));
+  const item={src:'CENC',id:'c1',lat:32,lon:105,mag:4,ts:start-400000,depth:15,place:'X',
+    issuedAt:start-350000,publishedAt:start-350000,receivedAt:start-60000,channel:'backfill',sequence:1};
+  const rows=[item,{...item,src:'USGS',id:'u1',sequence:2,updatedAt:item.issuedAt,publishedAt:null},
+    {...item,mag:5,sequence:3,issuedAt:start-30000,receivedAt:start-100}];
+  query.reply({from,to,rows,gaps:[{source:'CENC',start:start-120000,end:start-60000}],started:localStatus.started});
+  await flush();
+  assert.equal(p.run('historyClock.sample'),false);
+  assert.equal(p.run('historyClock.ticks.length'),2);
+  assert.equal(p.run('events.cn.get("c1").mag'),5);
+  p.run('openDetail("cn","c1",false)');
+  assert.match(p.elements.get('detail-times').textContent,/启动或补查/);
+  setField(p,'tm-slider',start-60000-from);
+  assert.equal(p.run('events.cn.get("c1").mag'),4);
+  assert.equal(p.run('cnVersions.get("c1").length'),1);
+  assert.equal(p.run('events.us.size'),1);
+  setField(p,'tm-slider',start-60001-from);
+  assert.match(p.elements.get('tm-message').textContent,/可能漏采/);
+  assert.equal(p.run('events.cn.size+events.us.size'),0);
+  assert.equal(p.run('selected'),null);
+  setField(p,'tm-slider',0);
+  assert.match(p.elements.get('tm-message').textContent,/尚未开始采集/);
+  assert.equal(p.run('chimes'),0);
+});
+
+test('standalone replay fails over to the labelled demo instead of silently starting live mode',async()=>{
+  const p=makePage(false,start,'?replay=1');
+  p.advance(15001);
+  await flush();
+  assert.equal(p.run('historyClock.sample'),true);
+  assert.match(p.elements.get('tm-message').textContent,/北海道示例/);
+  assert.equal(p.us().length+p.jp().length+p.cn().length+p.sockets.length,0);
+});
+
+test('replay bookmarks store the paused millisecond and restore the same information boundary',async()=>{
+  const p=makePage(true,start,'?replay=sample');
+  const w=p.run('window');
+  w.history={replaceState(_,title,url){w.location.search=url;}};
+  click(p,'tm-prev');
+  const at=p.run('historyClock.cursor');
+  assert.equal(w.location.search,'?replay=sample&at='+at);
+  const q=makePage(true,start,w.location.search);
+  assert.equal(q.run('historyClock.cursor'),at);
+  assert.equal(q.run('markers.jp.size'),0);
+  assert.equal(q.run('events.jp.size'),1);
+  const r=makePage(false,start,'?replay=1&at='+(start-1251));
+  r.local()[0].reply(localStatus);
+  await flush();
+  const query=r.local()[1],params=new URL(query.url,'http://localhost').searchParams;
+  query.reply({from:Number(params.get('from')),to:Number(params.get('to')),started:start-1e5,gaps:[],rows:[]});
+  await flush();
+  assert.equal(r.run('historyClock.cursor'),start-1251);
+  assert.match(r.elements.get('tm-now').title,/\.749 /);
 });

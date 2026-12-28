@@ -7,3 +7,10 @@ __pycache__/
 .env
 .env.*
 !.env.example
+
+# Local observatory, including transaction journals
+/data/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
